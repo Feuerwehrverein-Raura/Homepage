@@ -181,11 +181,12 @@ void main() {
     final zugang = await zeigen(tester);
     await tester.tap(find.text('Messwerte'));
     await tester.pumpAndSettle();
-    final plus = find.byKey(const Key('soll-plus-heizkoerper'));
-    await tester.scrollUntilVisible(plus, 200, scrollable: find.byType(Scrollable).last);
-    await tester.tap(plus);
+    // Knopf direkt ausloesen: am Ende der Liste liegt er je nach Hoehe unter
+    // dem Rand.
+    void druecken(String k) => tester.widget<IconButton>(find.byKey(Key(k))).onPressed!();
+    druecken('soll-plus-heizkoerper');
     await tester.pump();
-    await tester.tap(plus);
+    druecken('soll-plus-heizkoerper');
     await tester.pump();
     expect(find.text('22,0 °C'), findsOneWidget, reason: 'Gewaehlter Wert sofort sichtbar');
     expect(zugang.heizung, isEmpty, reason: 'Erst nach einer kurzen Pause schicken');
@@ -193,7 +194,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(zugang.heizung, [('heizkoerper', 22.0)]);
 
-    await tester.tap(find.byKey(const Key('soll-minus-heizkoerper')));
+    druecken('soll-minus-heizkoerper');
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(zugang.heizung.last, ('heizkoerper', 20.5));
