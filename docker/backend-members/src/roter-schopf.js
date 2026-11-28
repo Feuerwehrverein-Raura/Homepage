@@ -77,6 +77,8 @@ const BEFEHL_GILT_MS = 15 * 1000;
 /** Bereich der Solltemperatur am BLU TRV (Grad). */
 const HEIZUNG_MIN_C = 4;
 const HEIZUNG_MAX_C = 30;
+/** Befehl ans Thermostat: Gateway -> Bluetooth -> TRV (ms). */
+const HEIZUNG_ZEITLIMIT_MS = 20 * 1000; // unter den 30 s der App (ApiClient)
 /** Lampennamen aendern sich fast nie (ms). */
 const NAMEN_CACHE_MS = 10 * 60 * 1000;
 
@@ -104,9 +106,9 @@ function roterSchopf({
         for (const k of g.lampen) alleLampen.push({ kennung: k, gruppe: g.kennung });
     }
 
-    async function holen(url) {
+    async function holen(url, limitMs = zeitlimitMs) {
         try {
-            const r = await abrufen(url, { signal: AbortSignal.timeout(zeitlimitMs) });
+            const r = await abrufen(url, { signal: AbortSignal.timeout(limitMs) });
             if (!r.ok) return null;
             const roh = await r.text();
             // Boolean.Set & Co. antworten mit "null" - geantwortet ist
@@ -119,9 +121,9 @@ function roterSchopf({
         }
     }
 
-    function rpc(host, methode, werte = {}) {
+    function rpc(host, methode, werte = {}, limitMs = zeitlimitMs) {
         const teile = Object.entries(werte).map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`);
-        return holen(`http://${host}/rpc/${methode}${teile.length ? '?' + teile.join('&') : ''}`);
+        return holen(`http://${host}/rpc/${methode}${teile.length ? '?' + teile.join('&') : ''}`, limitMs);
     }
 
     async function ports() {
@@ -359,9 +361,11 @@ function roterSchopf({
         }
         if (!ziel) return { ok: false, grund: 'Thermostat nicht erreichbar' };
         // Werte als JSON: das Gateway liest method und params so aus der URL.
+        // Per Bluetooth dauert das ~10 s (28.11.2026, Signal -90 dBm) - die
+        // 4 s der Messungen reichen nicht.
         const antwort = await rpc(ziel, 'BluTrv.Call', {
             id: t.id, method: JSON.stringify('TRV.SetTarget'), params: JSON.stringify({ id: 0, target_C: wert })
-        });
+        }, HEIZUNG_ZEITLIMIT_MS);
         if (antwort === null) return { ok: false, grund: 'Thermostat antwortet nicht' };
         // Gleich anzeigen, nicht erst nach der naechsten Messung.
         const gemessen = zwischenstand?.daten?.thermostate?.find(x => x.messstelle === `heizung:${kennung}`);
