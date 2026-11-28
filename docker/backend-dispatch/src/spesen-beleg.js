@@ -13,8 +13,11 @@ const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 /** Rechnungsempfaenger: der Verein (wie auf den Beitragsrechnungen). */
 const VEREIN = { name: 'Feuerwehrverein Raura', strasse: 'Marksteinweg 12', plz: '4304', ort: 'Giebenach' };
 
+/** Logo wie im Vereinsbrief (nachricht-layout.js). */
+const LOGO = 'https://www.fwv-raura.ch/images/logo.png';
+
 /** Bis hier passen die Positionen samt Einzahlungsschein auf eine Seite. */
-const POSITIONEN_EINE_SEITE = 10;
+const POSITIONEN_EINE_SEITE = 9;
 
 const chf = (n) => Number(n).toFixed(2);
 
@@ -44,15 +47,16 @@ function rechnungHtml({ titel, datum, absender, positionen, summe, zahlung }) {
         * { box-sizing: border-box; }
         html, body { margin: 0; }
         body { color: #111; font-family: 'Liberation Sans', Arial, Helvetica, sans-serif; font-size: 10pt; }
-        .seite { position: relative; width: 210mm; padding: 15mm 20mm 0 22mm; }
+        .seite { position: relative; width: 210mm; padding: 0 20mm 0 25mm; }
         .seite.fest { height: 296mm; overflow: hidden; }
-        .kopf { position: relative; height: 56mm; }
-        .absender { line-height: 1.35; }
-        .absender b { font-size: 11pt; }
-        .fenster { position: absolute; left: 96mm; top: 30mm; width: 80mm; line-height: 1.35; }
-        .rueck { font-size: 7pt; text-decoration: underline; margin-bottom: 2mm; }
-        .datum { text-align: right; margin-bottom: 4mm; }
-        h1 { font-size: 13pt; margin: 0 0 3mm; }
+        .kopf { position: relative; height: 84mm; margin-left: -25mm; margin-right: -20mm; }
+        .kopf .logo { position: absolute; top: 12mm; left: 25mm; width: 35mm; }
+        .kopf .logo img { width: 35mm; height: auto; display: block; }
+        .kopf .verein { position: absolute; top: 12mm; left: 118mm; font-size: 20pt; font-weight: bold; line-height: 1.2; }
+        .kopf .absender { position: absolute; top: 32mm; left: 118mm; font-size: 8pt; color: #333; }
+        .fenster { position: absolute; left: 118mm; top: 50mm; width: 80mm; line-height: 1.35; }
+        .kopf .datum { position: absolute; top: 76mm; right: 20mm; }
+                h1 { font-size: 13pt; margin: 0 0 3mm; }
         p { margin: 0 0 3mm; line-height: 1.35; }
         table { width: 100%; border-collapse: collapse; font-size: 9pt; margin: 1mm 0 4mm; }
         th { text-align: left; border-bottom: 0.3mm solid #111; padding: 0.7mm 1.5mm; }
@@ -65,10 +69,12 @@ function rechnungHtml({ titel, datum, absender, positionen, summe, zahlung }) {
     </style></head><body>
     <div class="seite${eigeneSeite ? '' : ' fest'}">
         <div class="kopf">
-            <div class="absender">${von.length ? `<b>${esc(von[0])}</b><br>${zeilenHtml(von.slice(1))}` : ''}</div>
-            <div class="fenster">${von.length ? `<div class="rueck">${esc(von.join(', '))}</div>` : ''}${zeilenHtml(an)}</div>
+            <div class="logo"><img src="${LOGO}" alt="FWV Raura"></div>
+            <div class="verein">Feuerwehrverein Raura<br>Kaiseraugst</div>
+            ${von.length ? `<div class="absender">${esc([`${von[0]}, Aktuar`, ...von.slice(1)].join(' · '))}</div>` : ''}
+            <div class="fenster">${zeilenHtml(an)}</div>
+            <div class="datum">${esc([absender?.ort, datum].filter(Boolean).join(', '))}</div>
         </div>
-        <div class="datum">${esc([absender?.ort, datum].filter(Boolean).join(', '))}</div>
         <h1>Rechnung Pingen-Porto${datum ? ` vom ${esc(datum)}` : ''}</h1>
         <p>Für den Briefversand des Vereins über Pingen habe ich das Guthaben vorgestreckt. Pingen hat diese Briefe
             belastet:</p>
@@ -80,7 +86,7 @@ function rechnungHtml({ titel, datum, absender, positionen, summe, zahlung }) {
             ? 'Bitte überweisen mit dem Einzahlungsschein auf der nächsten Seite.'
             : 'Bitte überweisen mit dem Einzahlungsschein unten.'}
             Preise je Brief laut Pingen (app.pingen.com).</p>
-        ${von.length ? `<p>Freundliche Grüsse<br>${esc(von[0])}</p>` : ''}
+        ${von.length ? `<p>Freundliche Grüsse<br>${esc(von[0])}, Aktuar</p>` : ''}
         ${mitSchein && !eigeneSeite ? `<div class="schein">${schein}</div>` : ''}
     </div>
     ${mitSchein && eigeneSeite ? `<div class="scheinseite"><div class="schein">${schein}</div></div>` : ''}
