@@ -69,6 +69,9 @@ function fakeLokal({ zentraleWeg = false, eisWarm = false } = {}) {
             }
         }
         // BLU Gateway im Hausnetz (seit 14.10.2026), direkt gefragt.
+        if (u.hostname === '192.168.88.68' && u.pathname === '/rpc/BluTrv.Call') {
+            return antwort({ id: 0, target_C: JSON.parse(u.searchParams.get('params')).target_C });
+        }
         if (u.hostname === '192.168.88.68' && u.pathname === '/rpc/BluTrv.GetStatus') {
             return antwort({ id: 200, target_C: 21, current_C: 21.3, pos: 0,
                 errors: ['not_calibrated'], connected: true, battery: 100 });
@@ -130,7 +133,7 @@ test('Zustand: Gruppen aus den Lampen, stromlose Regler, Tiefkuehler', async () 
         scheinleistung_va: 228, leistungsfaktor: 0.6, frequenz_hz: 50, zaehler_kwh: 1566.29,
         rueckspeisung_kwh: 0.01 });
 
-    assert.deepEqual(z.thermostate, [{ messstelle: 'heizung:heizkoerper', name: 'Heizkörper', erreichbar: true, temperatur: 21.3,
+    assert.deepEqual(z.thermostate, [{ messstelle: 'heizung:heizkoerper', kennung: 'heizkoerper', name: 'Heizkörper', erreichbar: true, temperatur: 21.3,
         soll: 21, ventil: 0, batterie: 100, fehler: ['not_calibrated'] }]);
 
     if (process.env.FIXTURES_SCHREIBEN) {
@@ -205,4 +208,26 @@ test('Tiefkuehler zu warm', async () => {
     const rs = roterSchopf({ abrufen: lokal.abrufen, jetzt: () => ZEIT, log: stumm });
     const z = await rs.zustand();
     assert.equal(z.kuehlung[0].zu_warm, true);
+});
+
+test('Heizung: Solltemperatur per BluTrv.Call -> TRV.SetTarget, gleich angezeigt', async () => {
+    const lokal = fakeLokal();
+    const rs = roterSchopf({ abrufen: lokal.abrufen, jetzt: () => ZEIT, log: stumm });
+    await rs.zustand();
+    assert.deepEqual(await rs.setzeHeizung('heizkoerper', 21.3), { ok: true, soll: 21.5 });
+    const aufruf = new URL(lokal.aufrufe.find(u => u.includes('BluTrv.Call')));
+    assert.equal(aufruf.hostname, '192.168.88.68');
+    assert.equal(aufruf.searchParams.get('id'), '200');
+    assert.equal(aufruf.searchParams.get('method'), '"TRV.SetTarget"');
+    assert.deepEqual(JSON.parse(aufruf.searchParams.get('params')), { id: 0, target_C: 21.5 });
+    assert.equal((await rs.zustand()).thermostate[0].soll, 21.5);
+});
+
+test('Heizung: ausserhalb 4-30 Grad und unbekannte Thermostate abgelehnt', async () => {
+    const lokal = fakeLokal();
+    const rs = roterSchopf({ abrufen: lokal.abrufen, jetzt: () => ZEIT, log: stumm });
+    assert.equal((await rs.setzeHeizung('heizkoerper', 35)).ok, false);
+    assert.equal((await rs.setzeHeizung('heizkoerper', 2)).ok, false);
+    assert.equal((await rs.setzeHeizung('sauna', 20)).grund, 'unbekanntes Thermostat');
+    assert.ok(!lokal.aufrufe.some(u => u.includes('BluTrv.Call')));
 });

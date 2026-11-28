@@ -25,7 +25,8 @@
 // Thermostate: Shelly BLU TRV am Heizkoerper, per Bluetooth am BLU Gateway.
 // Das Gateway haengt seit 14.10.2026 im Hausnetz (WLAN FWV-Raura) und wird
 // direkt gefragt (`adresse`, wie die Tiefkuehler); `geraet` waere der Weg
-// ueber die Zentrale (Port-Durchgang, wie die Lampen). Nur Anzeige.
+// ueber die Zentrale (Port-Durchgang, wie die Lampen). Solltemperatur
+// setzen per BluTrv.Call -> TRV.SetTarget (setzeHeizung).
 //
 // Quelle der Zuordnungen: roterschopf-kiosk/zentrale/ (lichtgruppen.js,
 // README.md). Aendert sich dort etwas, muss es hier nachgezogen werden.
@@ -73,6 +74,9 @@ const VORGABE = {
 const ZUSTAND_CACHE_MS = 10 * 1000;
 /** Wie lange ein Befehl der Messung vorgeht (ms) - wie im Kiosk. */
 const BEFEHL_GILT_MS = 15 * 1000;
+/** Bereich der Solltemperatur am BLU TRV (Grad). */
+const HEIZUNG_MIN_C = 4;
+const HEIZUNG_MAX_C = 30;
 /** Lampennamen aendern sich fast nie (ms). */
 const NAMEN_CACHE_MS = 10 * 60 * 1000;
 
@@ -225,6 +229,7 @@ function roterSchopf({
         const zahl = v => (typeof v === 'number' ? v : null);
         return {
             messstelle: `heizung:${t.kennung}`,
+            kennung: t.kennung,
             name: t.name,
             // Gateway antwortet UND das Thermostat ist per Bluetooth verbunden.
             erreichbar: !!st && st.connected !== false,
@@ -336,7 +341,35 @@ function roterSchopf({
         return { ok: true };
     }
 
-    return { zustand, schalteGruppe, schalteLampe };
+    /**
+     * Solltemperatur eines Thermostats setzen (BLU TRV am Gateway:
+     * BluTrv.Call -> TRV.SetTarget). soll in Grad, 4-30, auf 0.5 gerundet.
+     */
+    async function setzeHeizung(kennung, soll) {
+        const t = (einstellung.thermostate || []).find(x => x.kennung === kennung);
+        if (!t) return { ok: false, grund: 'unbekanntes Thermostat' };
+        const wert = Math.round(Number(soll) * 2) / 2;
+        if (!Number.isFinite(wert) || wert < HEIZUNG_MIN_C || wert > HEIZUNG_MAX_C) {
+            return { ok: false, grund: `Solltemperatur ${HEIZUNG_MIN_C}–${HEIZUNG_MAX_C} °C` };
+        }
+        let ziel = t.adresse || null;
+        if (!ziel && t.geraet) {
+            const karte = await ports();
+            if (karte && karte.get(t.geraet)) ziel = `${zentrale}:${karte.get(t.geraet)}`;
+        }
+        if (!ziel) return { ok: false, grund: 'Thermostat nicht erreichbar' };
+        // Werte als JSON: das Gateway liest method und params so aus der URL.
+        const antwort = await rpc(ziel, 'BluTrv.Call', {
+            id: t.id, method: JSON.stringify('TRV.SetTarget'), params: JSON.stringify({ id: 0, target_C: wert })
+        });
+        if (antwort === null) return { ok: false, grund: 'Thermostat antwortet nicht' };
+        // Gleich anzeigen, nicht erst nach der naechsten Messung.
+        const gemessen = zwischenstand?.daten?.thermostate?.find(x => x.messstelle === `heizung:${kennung}`);
+        if (gemessen) gemessen.soll = wert;
+        return { ok: true, soll: wert };
+    }
+
+    return { zustand, schalteGruppe, schalteLampe, setzeHeizung };
 }
 
 module.exports = { roterSchopf, hatRoterSchopfZugang, ROTER_SCHOPF_GRUPPEN, VORGABE };

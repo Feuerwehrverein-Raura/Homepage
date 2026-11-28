@@ -21,6 +21,14 @@ class _Zugang extends RoterSchopfZugang {
   @override
   Future<SchopfFreigabe> freigabe() async => const SchopfFreigabe(zugang: true);
 
+  final heizung = <(String, double)>[];
+
+  @override
+  Future<void> heizungSetzen(String kennung, double soll) async {
+    if (kaputt) throw const ApiFehler('Thermostat antwortet nicht', status: 502);
+    heizung.add((kennung, soll));
+  }
+
   @override
   Future<void> schalten(String kennung, {required bool an}) async {
     if (kaputt) throw const ApiFehler('Zentrale nicht erreichbar', status: 502);
@@ -157,10 +165,9 @@ void main() {
     expect(find.text('Fühler liefert keinen Wert'), findsOneWidget);
     expect(find.text('Heizkörper'), findsOneWidget);
     expect(find.text('21,3 °C'), findsOneWidget);
-    expect(
-      find.text('Soll 21,0 °C · Ventil 0 % · Batterie 100 % · nicht kalibriert'),
-      findsOneWidget,
-    );
+    expect(find.text('Ventil 0 % · Batterie 100 % · nicht kalibriert'), findsOneWidget);
+    expect(find.byKey(const Key('soll-heizkoerper')), findsOneWidget);
+    expect(find.text('21,0 °C'), findsOneWidget);
 
     await tester.tap(find.text('Lampen'));
     await tester.pumpAndSettle();
@@ -168,6 +175,28 @@ void main() {
     await tester.pump();
     expect(zugang.geschaltet, [('gruppe:spots', true)]);
     await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('Heizung: mehrmals Plus tippen schickt einen Befehl mit dem Endwert', (tester) async {
+    final zugang = await zeigen(tester);
+    await tester.tap(find.text('Messwerte'));
+    await tester.pumpAndSettle();
+    final plus = find.byKey(const Key('soll-plus-heizkoerper'));
+    await tester.scrollUntilVisible(plus, 200, scrollable: find.byType(Scrollable).last);
+    await tester.tap(plus);
+    await tester.pump();
+    await tester.tap(plus);
+    await tester.pump();
+    expect(find.text('22,0 °C'), findsOneWidget, reason: 'Gewaehlter Wert sofort sichtbar');
+    expect(zugang.heizung, isEmpty, reason: 'Erst nach einer kurzen Pause schicken');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(zugang.heizung, [('heizkoerper', 22.0)]);
+
+    await tester.tap(find.byKey(const Key('soll-minus-heizkoerper')));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(zugang.heizung.last, ('heizkoerper', 20.5));
   });
 
   testWidgets('Einzelne Lampe schalten, stromlose Lampe gesperrt', (tester) async {
