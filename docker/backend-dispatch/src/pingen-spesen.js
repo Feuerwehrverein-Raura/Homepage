@@ -16,6 +16,7 @@
 // erledigt markiert.
 
 const qrZahlung = require('./qr-zahlung');
+const spesenBeleg = require('./spesen-beleg');
 
 const PRUEFSTUNDE = 18;
 const PRUEFMINUTE = 0;
@@ -145,10 +146,11 @@ async function spesenAbrechnen(pool, { briefLesen, senden, datum, log = () => {}
         INSERT INTO pingen_abrechnungen (art, titel, empfaenger, briefe, summe, letter_ids, text)
         VALUES ('taeglich', $1, $2, $3, $4, $5, $6)`,
     [mail.subject, kassier.email, belastet.length, mail.summe, belastet.map(b => b.letterId), mail.text]);
-    await alsSpesenEintragen(pool, log);
     for (const b of belastet) {
         await pool.query('UPDATE dispatch_log SET spesen_gemeldet_am = NOW(), kosten = $2 WHERE id = $1', [b.id, b.kosten]);
     }
+    // Erst jetzt: die Rechnung liest die Preise je Brief aus dispatch_log.
+    await alsSpesenEintragen(pool, log);
     log('Pingen-Spesen verschickt', { briefe: belastet.length, summe: mail.summe });
     return { abgerechnet: belastet.length, summe: mail.summe, offen: wartet };
 }
@@ -206,34 +208,118 @@ const NACHTRAG_2026 = [
     'Preise je Brief laut Pingen; Belege: https://app.pingen.com',
 ].join('\n');
 
+/** "03.11.2026" aus einem Zeitpunkt, in Zuerich. */
+function zuerichDatum(t) {
+    return new Intl.DateTimeFormat('de-CH', { timeZone: 'Europe/Zurich', day: '2-digit', month: '2-digit',
+        year: 'numeric' }).format(new Date(t));
+}
+
+// Positionen der von Hand verschickten Abrechnung 2026 (wie NACHTRAG_2026).
+const NACHTRAG_POSITIONEN = [
+    { datum: '22.01.2026', empfaenger: '17 Briefe', text: 'Helferaufruf (1 unzustellbar)', betrag: 25.16 },
+    { datum: '21.02.2026', empfaenger: '16 Briefe', text: 'Einladung', betrag: 34.28 },
+    { datum: '16.04.2026', empfaenger: '28 Briefe', text: 'Mitgliederbeitrag', betrag: 42.02 },
+    { datum: '04.07.2026', empfaenger: '14 Briefe', text: 'Einladung Taco-Abend', betrag: 22.30 },
+    { datum: '07.09.2026', empfaenger: '14 Briefe', text: 'Einladung Chilbi', betrag: 22.30 },
+];
+
+/** Je Brief der Abrechnung eine Rechnungsposition (aus dispatch_log). */
+async function positionenLaden(pool, abrechnung) {
+    if (abrechnung.art === 'nachtrag') return NACHTRAG_POSITIONEN;
+    const ids = abrechnung.letter_ids || [];
+    if (!ids.length) return [];
+    const zeilen = (await pool.query(`
+        SELECT subject, recipient_address, kosten, created_at FROM dispatch_log
+        WHERE type = 'pingen' AND external_id = ANY($1) ORDER BY created_at, id`, [ids])).rows;
+    return zeilen.map((z) => {
+        let name = '';
+        try { name = JSON.parse(z.recipient_address || '{}').name || ''; } catch { /* alte Eintraege */ }
+        return { datum: zuerichDatum(z.created_at), empfaenger: name || '(ohne Name)', text: z.subject || 'Brief',
+            betrag: Number(z.kosten || 0) };
+    });
+}
+
+/** Absender des Belegs: der Aktuar. */
+function absenderAktuar(aktuar) {
+    if (!aktuar) return null;
+    return { name: `${aktuar.vorname || ''} ${aktuar.nachname || ''}`.trim(), strasse: aktuar.strasse,
+        plz: aktuar.plz, ort: aktuar.ort };
+}
+
+/** Angaben fuer den QR-Zahlteil an den Aktuar, oder null ohne IBAN. */
+function zahlungAnAktuar(aktuar, betrag, mitteilung) {
+    if (!aktuar?.iban) return null;
+    return { iban: aktuar.iban, name: `${aktuar.vorname || ''} ${aktuar.nachname || ''}`.trim(),
+        strasse: aktuar.strasse, plz: aktuar.plz, ort: aktuar.ort, betrag: Number(betrag), mitteilung };
+}
+
+const AKTUAR_SQL = "SELECT id, vorname, nachname, iban, strasse, plz, ort FROM members WHERE funktion ILIKE '%aktuar%' ORDER BY nachname, vorname LIMIT 1";
+
 /**
  * Jede Pingen-Abrechnung zusaetzlich als Spesen des Aktuars eintragen
- * (Tabelle spesen von api-members, Quelle 'pingen', Beleg = Text der
- * Abrechnung). Die Mail an den Kassier bleibt - sie soll nicht untergehen.
+ * (Tabelle spesen von api-members, Quelle 'pingen', Beleg = PDF der
+ * Abrechnung mit QR-Zahlteil; geht Chrome nicht, der Text). Die Mail an den
+ * Kassier bleibt - sie soll nicht untergehen.
  * Fehlt die Tabelle noch (api-members aelter), beim naechsten Mal.
  */
-async function alsSpesenEintragen(pool, log = () => {}) {
+async function alsSpesenEintragen(pool, log = () => {}, { rendern } = {}) {
     try {
         const offen = (await pool.query(
             'SELECT * FROM pingen_abrechnungen WHERE spesen_id IS NULL ORDER BY erstellt_am')).rows;
         if (!offen.length) return 0;
-        const aktuar = (await pool.query(
-            "SELECT id, iban FROM members WHERE funktion ILIKE '%aktuar%' ORDER BY nachname, vorname LIMIT 1")).rows[0];
+        const aktuar = (await pool.query(AKTUAR_SQL)).rows[0];
         if (!aktuar) return 0;
         for (const a of offen) {
+            const b = await spesenBeleg.beleg({
+                titel: a.titel, text: a.text || '', datum: zuerichDatum(a.erstellt_am), absender: absenderAktuar(aktuar),
+                positionen: await positionenLaden(pool, a), summe: Number(a.summe),
+                zahlung: zahlungAnAktuar(aktuar, a.summe, a.titel),
+            }, { rendern, log });
             const r = await pool.query(`
                 INSERT INTO spesen (member_id, betrag, datum, zweck, kategorie, iban, beleg, beleg_name, beleg_typ, quelle)
-                VALUES ($1, $2, ($3::timestamptz AT TIME ZONE 'Europe/Zurich')::date, $4, 'Porto', $5, $6, $7, 'text/plain', 'pingen')
+                VALUES ($1, $2, ($3::timestamptz AT TIME ZONE 'Europe/Zurich')::date, $4, 'Porto', $5, $6, $7, $8, 'pingen')
                 RETURNING id`,
-            [aktuar.id, a.summe, a.erstellt_am, a.titel, aktuar.iban || null,
-                Buffer.from(`${a.titel}\n\n${a.text || ''}`.trim() + '\n', 'utf8'),
-                `${a.titel.replace(/[^\w.\- äöüÄÖÜ()]/g, '_').slice(0, 100)}.txt`]);
+            [aktuar.id, a.summe, a.erstellt_am, a.titel, aktuar.iban || null, b.inhalt, b.name, b.typ]);
             await pool.query('UPDATE pingen_abrechnungen SET spesen_id = $1 WHERE id = $2', [r.rows[0].id, a.id]);
         }
         log('Pingen-Abrechnungen als Spesen eingetragen', { anzahl: offen.length });
         return offen.length;
     } catch (e) {
         log('Pingen-Spesen: Eintrag in spesen nicht moeglich', { fehler: e.message });
+        return 0;
+    }
+}
+
+/**
+ * Bisherige Textbelege (beleg_typ text/plain) einmal als PDF neu erzeugen.
+ * Den QR-Zahlteil nur bei noch nicht ausbezahlten Spesen - sonst laege ein
+ * Einzahlungsschein fuer schon Bezahltes bei. Bleibt Chrome aus, bleibt
+ * der Text und es wird beim naechsten Start wieder versucht.
+ */
+async function textBelegeAufPdf(pool, log = () => {}, { rendern } = {}) {
+    try {
+        const alt = (await pool.query(`
+            SELECT s.id, s.status, a.art, a.letter_ids, a.titel, a.text, a.summe, a.erstellt_am
+            FROM spesen s JOIN pingen_abrechnungen a ON a.spesen_id = s.id
+            WHERE s.quelle = 'pingen' AND s.beleg_typ = 'text/plain'`)).rows;
+        if (!alt.length) return 0;
+        const aktuar = (await pool.query(AKTUAR_SQL)).rows[0];
+        let neu = 0;
+        for (const z of alt) {
+            const b = await spesenBeleg.beleg({
+                titel: z.titel, text: z.text || '', datum: zuerichDatum(z.erstellt_am), absender: absenderAktuar(aktuar),
+                positionen: await positionenLaden(pool, z), summe: Number(z.summe),
+                zahlung: z.status === 'eingereicht' ? zahlungAnAktuar(aktuar, z.summe, z.titel) : null,
+            }, { rendern, log });
+            if (b.typ !== 'application/pdf') continue;
+            await pool.query('UPDATE spesen SET beleg = $2, beleg_name = $3, beleg_typ = $4 WHERE id = $1',
+                [z.id, b.inhalt, b.name, b.typ]);
+            neu++;
+        }
+        log('Pingen-Spesen: Textbelege als PDF neu erzeugt', { anzahl: neu });
+        return neu;
+    } catch (e) {
+        log('Pingen-Spesen: Textbelege nicht umgestellt', { fehler: e.message });
         return 0;
     }
 }
@@ -307,7 +393,7 @@ function spesenStarten(pool, deps, zuerichTeile) {
     let laeuft = false;
     // Abrechnungen, die noch nicht als Spesen stehen (z.B. api-members kam
     // spaeter hoch): gleich und dann stuendlich nachtragen.
-    alsSpesenEintragen(pool, deps.log);
+    alsSpesenEintragen(pool, deps.log).then(() => textBelegeAufPdf(pool, deps.log));
     setInterval(() => alsSpesenEintragen(pool, deps.log), 60 * 60 * 1000);
     setInterval(async () => {
         const z = zuerichTeile(new Date());
@@ -327,5 +413,5 @@ function spesenStarten(pool, deps, zuerichTeile) {
     }, 60 * 1000);
 }
 
-module.exports = { AB, KASSIER_ADRESSE, NICHT_BELASTET, KOSTENLOS, abrechnungBauen, spesenAbrechnen, spesenSchema,
-    spesenStarten, zahlteilMail, istBelastet, spesenUebersicht, spesenRoute, alsSpesenEintragen };
+module.exports = { alsSpesenEintragen, textBelegeAufPdf, zuerichDatum, positionenLaden, AB, KASSIER_ADRESSE, NICHT_BELASTET, KOSTENLOS, abrechnungBauen, spesenAbrechnen, spesenSchema,
+    spesenStarten, zahlteilMail, istBelastet, spesenUebersicht, spesenRoute };

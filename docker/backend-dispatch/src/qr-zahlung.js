@@ -72,6 +72,15 @@ function fehlt(z) {
     return null;
 }
 
+/** Zahlungspflichtiger { name, strasse, plz, ort } als 7 Zeilen, sonst leer. */
+function zahlerZeilen(zahler, feld) {
+    const pl = zahler && plzUndLand(zahler.plz);
+    if (!zahler || !zeichen(zahler.name) || !zeichen(zahler.ort) || !pl) return ['', '', '', '', '', '', ''];
+    const { strasse, nummer } = strasseTeilen(zahler.strasse);
+    return ['S', feld(zahler.name, 70), feld(strasse, 70), feld(nummer, 16), feld(pl.plz, 16), feld(zahler.ort, 35),
+        pl.land];
+}
+
 /** Inhalt des QR-Codes (31 Zeilen, LF, ohne Umbruch am Schluss). */
 function inhalt(z) {
     const grund = fehlt(z);
@@ -85,8 +94,8 @@ function inhalt(z) {
         // Endgueltiger Zahlungsempfaenger: leer (fuer spaeter reserviert).
         '', '', '', '', '', '', '',
         z.betrag == null ? '' : Number(z.betrag).toFixed(2), 'CHF',
-        // Endgueltiger Zahlungspflichtiger: weggelassen.
-        '', '', '', '', '', '', '',
+        // Endgueltiger Zahlungspflichtiger: nur wenn bekannt (z.zahler).
+        ...zahlerZeilen(z.zahler, feld),
         'NON', '', feld(z.mitteilung, 140), 'EPD',
     ].join('\n');
 }
@@ -213,6 +222,66 @@ function zahlteilHtml(z) {
     </div></body></html>`;
 }
 
+/**
+ * Ganzer Einzahlungsschein (210 x 105 mm: Empfangsschein 62 mm, Zahlteil
+ * 148 mm, SIX 3.4-3.6) als HTML-Fragment zum Einbetten in eine A4-Seite,
+ * Stile unter .qr-schein. Mit z.zahler steht der Zahlungspflichtige drin,
+ * sonst ein Feld zum Ausfuellen.
+ */
+function einzahlungsscheinHtml(z) {
+    const text = inhalt(z);
+    const zeilen = text.split('\n');
+    const adresse = (i) => {
+        const land = zeilen[i + 6];
+        const strasse = [zeilen[i + 2], zeilen[i + 3]].filter(Boolean).join(' ');
+        return [zeilen[i + 1], strasse, `${land === 'CH' ? '' : `${land}-`}${zeilen[i + 4]} ${zeilen[i + 5]}`]
+            .filter((t) => t.trim());
+    };
+    const iban = zeilen[3].replace(/(.{4})(?=.)/g, '$1 ');
+    const konto = [iban, ...adresse(4)];
+    const zahler = zeilen[20] === 'S' ? adresse(20) : null;
+    const betrag = zeilen[18];
+    const mitteilung = zeilen[29];
+    const gruppe = (titel, werte, k = '') => `<div class="g${k}"><div class="t${k}">${esc(titel)}</div>`
+        + werte.map((w) => `<div class="w${k}">${esc(w)}</div>`).join('') + '</div>';
+    const zahlerTeil = (k, b, h) => zahler
+        ? gruppe('Zahlbar durch', zahler, k)
+        : `<div class="g${k}"><div class="t${k}">Zahlbar durch (Name/Adresse)</div>`
+            + `<div style="margin-top:1mm">${eckenFeld(b, h)}</div></div>`;
+    const betragFeld = (k, b, h) => betrag
+        ? `<div class="w${k}">${esc(betragText(betrag))}</div>`
+        : `<div style="margin-top:1mm">${eckenFeld(b, h)}</div>`;
+    return `<style>
+        .qr-schein { position: relative; width: 210mm; height: 105mm; background: #fff; color: #000;
+            font-family: 'Liberation Sans', Arial, Helvetica, sans-serif; border-top: 0.2mm dashed #000; }
+        .qr-schein * { margin: 0; padding: 0; box-sizing: border-box; }
+        .qr-schein .a { position: absolute; }
+        .qr-schein .h { font-size: 11pt; font-weight: bold; }
+        .qr-schein .t { font-size: 8pt; font-weight: bold; line-height: 11pt; }
+        .qr-schein .w { font-size: 10pt; line-height: 11pt; }
+        .qr-schein .g { margin-bottom: 9pt; }
+        .qr-schein .te { font-size: 6pt; font-weight: bold; line-height: 9pt; }
+        .qr-schein .we { font-size: 8pt; line-height: 9pt; }
+        .qr-schein .ge { margin-bottom: 9pt; }
+        .qr-schein .trenn { left: 62mm; top: 0; height: 105mm; border-left: 0.2mm dashed #000; }
+    </style><div class="qr-schein">
+        <div class="a h" style="left:5mm;top:5mm">Empfangsschein</div>
+        <div class="a" style="left:5mm;top:12mm;width:52mm">
+            ${gruppe('Konto / Zahlbar an', konto, 'e')}${zahlerTeil('e', 52, 20)}</div>
+        <div class="a" style="left:5mm;top:68mm;width:12mm"><div class="te">Währung</div><div class="we">CHF</div></div>
+        <div class="a" style="left:19mm;top:68mm;width:38mm"><div class="te">Betrag</div>${betragFeld('e', 30, 10)}</div>
+        <div class="a te" style="right:153mm;top:82mm;text-align:right">Annahmestelle</div>
+        <div class="a trenn"></div>
+        <div class="a h" style="left:67mm;top:5mm">Zahlteil</div>
+        <div class="a" style="left:67mm;top:17mm;width:46mm;height:46mm">${svg(text)}</div>
+        <div class="a" style="left:67mm;top:68mm;width:12mm"><div class="t">Währung</div><div class="w">CHF</div></div>
+        <div class="a" style="left:81mm;top:68mm;width:32mm"><div class="t">Betrag</div>${betragFeld('', 40, 15)}</div>
+        <div class="a" style="left:118mm;top:5mm;width:87mm">
+            ${gruppe('Konto / Zahlbar an', konto)}${mitteilung ? gruppe('Zusätzliche Informationen', [mitteilung]) : ''}
+            ${zahlerTeil('', 65, 25)}</div>
+    </div>`;
+}
+
 /** Zahlteil als PNG (Chrome per puppeteer), 3-fach fuer scharfe Schrift. */
 async function zahlteilPng(z) {
     const puppeteer = require('puppeteer');
@@ -253,6 +322,6 @@ function htmlBlock(a) {
 }
 
 module.exports = {
-    ibanGueltig, strasseTeilen, plzUndLand, fehlt, inhalt, png, svg, betragText, zahlteilHtml, zahlteilPng,
+    ibanGueltig, strasseTeilen, plzUndLand, fehlt, inhalt, png, svg, betragText, zahlteilHtml, zahlteilPng, einzahlungsscheinHtml,
     anhang, htmlBlock,
 };
