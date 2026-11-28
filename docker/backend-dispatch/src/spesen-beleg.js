@@ -55,6 +55,8 @@ function rechnungHtml({ titel, datum, absender, positionen, summe, zahlung }) {
         .kopf .verein { position: absolute; top: 12mm; left: 118mm; font-size: 20pt; font-weight: bold; line-height: 1.2; }
         .kopf .absender { position: absolute; top: 32mm; left: 118mm; font-size: 8pt; color: #333; }
         .fenster { position: absolute; left: 118mm; top: 50mm; width: 80mm; line-height: 1.35; }
+        .kopf .von { position: absolute; left: 25mm; top: 50mm; width: 80mm; line-height: 1.35; }
+        .kopf .von b { font-size: 10.5pt; }
         .kopf .datum { position: absolute; top: 76mm; right: 20mm; }
                 h1 { font-size: 13pt; margin: 0 0 3mm; }
         p { margin: 0 0 3mm; line-height: 1.35; }
@@ -72,6 +74,7 @@ function rechnungHtml({ titel, datum, absender, positionen, summe, zahlung }) {
             <div class="logo"><img src="${LOGO}" alt="FWV Raura"></div>
             <div class="verein">Feuerwehrverein Raura<br>Kaiseraugst</div>
             ${von.length ? `<div class="absender">${esc([`${von[0]}, Aktuar`, ...von.slice(1)].join(' · '))}</div>` : ''}
+            ${von.length ? `<div class="von"><b>${esc(von[0])}</b><br>Aktuar<br>${zeilenHtml(von.slice(1))}</div>` : ''}
             <div class="fenster">${zeilenHtml(an)}</div>
             <div class="datum">${esc([absender?.ort, datum].filter(Boolean).join(', '))}</div>
         </div>
