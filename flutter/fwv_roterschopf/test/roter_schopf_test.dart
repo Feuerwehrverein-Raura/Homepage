@@ -181,6 +181,11 @@ void main() {
     final zugang = await zeigen(tester);
     await tester.tap(find.text('Messwerte'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Heizkörper'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     // Knopf direkt ausloesen: am Ende der Liste liegt er je nach Hoehe unter
     // dem Rand.
     void druecken(String k) => tester.widget<IconButton>(find.byKey(Key(k))).onPressed!();
