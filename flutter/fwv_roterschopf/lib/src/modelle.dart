@@ -214,11 +214,13 @@ class Thermostat {
     required this.batterie,
     required this.fehler,
     this.messstelle,
+    this.kennung,
   });
 
   factory Thermostat.ausJson(Map<String, dynamic> j) => Thermostat(
     name: '${j['name']}',
     messstelle: j['messstelle'] is String ? j['messstelle'] as String : null,
+    kennung: j['kennung'] is String ? j['kennung'] as String : null,
     erreichbar: j['erreichbar'] == true,
     temperatur: (j['temperatur'] as num?)?.toDouble(),
     soll: (j['soll'] as num?)?.toDouble(),
@@ -231,6 +233,9 @@ class Thermostat {
 
   /// "heizung:..." - fuer den Verlauf.
   final String? messstelle;
+
+  /// "heizkoerper" - zum Einstellen der Solltemperatur.
+  final String? kennung;
   final bool erreichbar;
 
   /// Gemessene Raumtemperatur am Heizkoerper (Grad Celsius).

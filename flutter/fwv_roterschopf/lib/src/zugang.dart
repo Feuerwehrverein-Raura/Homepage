@@ -32,6 +32,11 @@ abstract class RoterSchopfZugang {
   /// ("192.168.33.4:1"). Wirft [ApiFehler], wenn es nicht ging.
   Future<void> schalten(String kennung, {required bool an});
 
+  /// Solltemperatur eines Thermostats ("heizkoerper") in Grad, 4-30.
+  /// Wirft [ApiFehler], wenn es nicht ging.
+  Future<void> heizungSetzen(String kennung, double soll) =>
+      throw UnsupportedError('Heizung nicht einstellbar');
+
   /// Darf ich gerade in den Roten Schopf (Gruppe oder Schicht)?
   Future<SchopfFreigabe> freigabe();
 
@@ -70,6 +75,11 @@ class ApiRoterSchopfZugang extends RoterSchopfZugang {
   @override
   Future<void> schalten(String kennung, {required bool an}) async {
     await api.post('kiosk/roter-schopf/licht', daten: {'kennung': kennung, 'an': an});
+  }
+
+  @override
+  Future<void> heizungSetzen(String kennung, double soll) async {
+    await api.post('kiosk/roter-schopf/heizung', daten: {'kennung': kennung, 'soll': soll});
   }
 
   @override

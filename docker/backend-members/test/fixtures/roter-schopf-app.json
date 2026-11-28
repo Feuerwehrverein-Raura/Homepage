@@ -146,6 +146,7 @@
   "thermostate": [
     {
       "messstelle": "heizung:heizkoerper",
+      "kennung": "heizkoerper",
       "name": "Heizkörper",
       "erreichbar": true,
       "temperatur": 21.3,

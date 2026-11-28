@@ -7123,6 +7123,28 @@ app.post('/kiosk/roter-schopf/licht', authenticateToken, roterSchopfZugang, asyn
     }
 });
 
+// { kennung: "heizkoerper", soll: 21.5 } - Solltemperatur am Thermostat.
+app.post('/kiosk/roter-schopf/heizung', authenticateToken, roterSchopfZugang, async (req, res) => {
+    try {
+        const kennung = String(req.body?.kennung || '');
+        const soll = req.body?.soll;
+        if (!kennung || typeof soll !== 'number') {
+            return res.status(400).json({ error: 'kennung und soll (Zahl) noetig' });
+        }
+        const ergebnis = await roterSchopfDienst.setzeHeizung(kennung, soll);
+        console.log(`Roter Schopf: ${req.user?.email || req.user?.sub} stellt Heizung ${kennung} auf ${soll} °C -> ${ergebnis.ok ? 'ok' : ergebnis.grund}`);
+        if (!ergebnis.ok) {
+            const status = ergebnis.grund.startsWith('unbekannt') ? 404
+                : ergebnis.grund.startsWith('Solltemperatur') ? 400 : 502;
+            return res.status(status).json({ error: ergebnis.grund });
+        }
+        res.json(ergebnis);
+    } catch (error) {
+        console.error('POST /kiosk/roter-schopf/heizung:', error.message);
+        res.status(500).json({ error: 'Heizung konnte nicht eingestellt werden' });
+    }
+});
+
 // --- Roter Schopf: Musik am Laptop fernbedienen ---------------------------
 //
 // Gleiche Berechtigung wie das Licht. Der Laptop nimmt nur Musikbefehle an

@@ -119,6 +119,18 @@ class _RoterSchopfScreenState extends State<RoterSchopfScreen> {
     }
   }
 
+  /// Solltemperatur setzen; true, wenn es ging.
+  Future<bool> _heizungSetzen(String kennung, double soll) async {
+    try {
+      await widget.zugang.heizungSetzen(kennung, soll);
+      await _temperaturen.currentState?.neuLaden();
+      return true;
+    } on Object catch (e) {
+      if (mounted) meldung(context, fehlerText(e));
+      return false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final musik = widget.musik;
@@ -251,7 +263,11 @@ class _RoterSchopfScreenState extends State<RoterSchopfScreen> {
         if (z.thermostate.isNotEmpty) ...[
           const _Kopf('Heizung'),
           for (final t in z.thermostate)
-            _ThermostatKarte(t, verlauf: _verlaufOeffner(t.messstelle, t.name)),
+            _ThermostatKarte(
+              t,
+              verlauf: _verlaufOeffner(t.messstelle, t.name),
+              sollSetzen: t.kennung == null ? null : (soll) => _heizungSetzen(t.kennung!, soll),
+            ),
         ],
         if (z.kuehlung.isEmpty && z.thermostate.isEmpty)
           const Padding(
@@ -368,37 +384,121 @@ class _Stand extends StatelessWidget {
 
 String _grad(double t) => '${t.toStringAsFixed(1).replaceAll('.', ',')} °C';
 
-class _ThermostatKarte extends StatelessWidget {
-  const _ThermostatKarte(this.t, {this.verlauf});
+/// Solltemperatur am Thermostat (BLU TRV): Grenzen und Schritt.
+const _sollMin = 4.0;
+const _sollMax = 30.0;
+const _sollSchritt = 0.5;
+
+class _ThermostatKarte extends StatefulWidget {
+  const _ThermostatKarte(this.t, {this.verlauf, this.sollSetzen});
 
   final Thermostat t;
   final VoidCallback? verlauf;
 
+  /// Setzt die Solltemperatur; null = nicht einstellbar.
+  final Future<bool> Function(double soll)? sollSetzen;
+
+  @override
+  State<_ThermostatKarte> createState() => _ThermostatKarteState();
+}
+
+class _ThermostatKarteState extends State<_ThermostatKarte> {
+  /// Gewaehlt, aber noch nicht geschickt (mehrmals tippen = ein Befehl).
+  double? _gewaehlt;
+  Timer? _senden;
+  bool _laeuft = false;
+
+  @override
+  void dispose() {
+    _senden?.cancel();
+    super.dispose();
+  }
+
+  void _aendern(double schritt) {
+    final basis = _gewaehlt ?? widget.t.soll ?? 20;
+    final neu = (basis + schritt).clamp(_sollMin, _sollMax);
+    setState(() => _gewaehlt = neu);
+    _senden?.cancel();
+    _senden = Timer(const Duration(milliseconds: 900), () => _schicken(neu));
+  }
+
+  Future<void> _schicken(double soll) async {
+    setState(() => _laeuft = true);
+    final ok = await widget.sollSetzen!(soll);
+    if (!mounted) return;
+    setState(() {
+      _laeuft = false;
+      // Geklappt: der neue Zustand zeigt den Wert. Sonst zurueck zum alten.
+      if (_gewaehlt == soll || !ok) _gewaehlt = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final t = widget.t;
     final teile = <String>[
       if (!t.erreichbar) 'nicht erreichbar',
-      if (t.erreichbar && t.soll != null) 'Soll ${_grad(t.soll!)}',
       if (t.erreichbar && t.ventil != null) 'Ventil ${t.ventil} %',
       if (t.erreichbar && t.batterie != null) 'Batterie ${t.batterie} %',
       // Uebersetzt, was das Thermostat meldet; Unbekanntes so, wie es kommt.
       for (final f in t.fehler) f == 'not_calibrated' ? 'nicht kalibriert' : f,
     ];
     final temp = t.temperatur;
+    final soll = _gewaehlt ?? t.soll;
+    final einstellbar = widget.sollSetzen != null && t.erreichbar && !_laeuft;
+    final text = Theme.of(context).textTheme;
     return Card(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: ListTile(
-        onTap: verlauf,
-        leading: const Icon(Icons.thermostat),
-        title: Text(t.name),
-        subtitle: Text(teile.join(' · ')),
-        trailing: Text(
-          !t.erreichbar || temp == null ? '—' : _grad(temp),
-          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w600,
-            fontFeatures: const [FontFeature.tabularFigures()],
+      child: Column(
+        children: [
+          ListTile(
+            onTap: widget.verlauf,
+            leading: const Icon(Icons.thermostat),
+            title: Text(t.name),
+            subtitle: teile.isEmpty ? null : Text(teile.join(' · ')),
+            trailing: Text(
+              !t.erreichbar || temp == null ? '—' : _grad(temp),
+              style: text.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
           ),
-        ),
+          if (t.erreichbar && soll != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+              child: Row(
+                children: [
+                  const Expanded(child: Text('Soll')),
+                  IconButton(
+                    key: Key('soll-minus-${t.kennung}'),
+                    tooltip: 'Kälter',
+                    onPressed: einstellbar && soll > _sollMin ? () => _aendern(-_sollSchritt) : null,
+                    icon: const Icon(Icons.remove_circle_outline),
+                  ),
+                  SizedBox(
+                    width: 72,
+                    child: _laeuft
+                        ? const Center(child: _Laeuft())
+                        : Text(
+                            _grad(soll),
+                            key: Key('soll-${t.kennung}'),
+                            textAlign: TextAlign.center,
+                            style: text.titleLarge?.copyWith(
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                  ),
+                  IconButton(
+                    key: Key('soll-plus-${t.kennung}'),
+                    tooltip: 'Wärmer',
+                    onPressed: einstellbar && soll < _sollMax ? () => _aendern(_sollSchritt) : null,
+                    icon: const Icon(Icons.add_circle_outline),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }
