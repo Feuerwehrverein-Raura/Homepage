@@ -70,7 +70,8 @@ test('Echte Datenbank: Mitglied erkannt, doppelte Namen -> Gast, schon angemelde
             assert.deepEqual(r.map((x) => [x.name, !!x.mitglied, x.schon]),
                 [['Helen Berg', true, false], ['Anna Muster', false, false], ['Reiner Berg', true, true]]);
             const zeilen = (await pool.query(
-                'SELECT member_id, guest_name, guest_email, notes, status FROM registrations WHERE event_id = $1 ORDER BY created_at',
+                `SELECT member_id, guest_name, guest_email, notes, status FROM registrations WHERE event_id = $1
+                 ORDER BY CASE guest_name WHEN 'Reiner Berg' THEN 0 WHEN 'Helen Berg' THEN 1 ELSE 2 END`,
                 [E(1)])).rows;
             assert.equal(zeilen.length, 3);
             assert.equal(zeilen[1].member_id, HELEN);
@@ -162,11 +163,12 @@ test('Echter Server: Anmeldung mit Begleitung', { skip: !DB && 'TEST_DATABASE_UR
         const a = await senden('/registrations/public', { ...basis, participants: 3,
             companions: [{ name: 'Helen Berg' }, { name: 'Gast Gross' }] }, reiner);
         assert.equal(a.status, 200, JSON.stringify(a.json));
+        // Alle in derselben Transaktion: gleiche Zeit, darum nach Namen.
         const zeilen = (await pool.query(
-            'SELECT member_id, guest_name, notes FROM registrations WHERE event_id = $1 ORDER BY created_at', [E(3)])).rows;
+            'SELECT member_id, guest_name, notes FROM registrations WHERE event_id = $1 ORDER BY guest_name', [E(3)])).rows;
         assert.deepEqual(zeilen.map((z) => [z.member_id, z.guest_name, JSON.parse(z.notes).participants]),
-            [[REINER, 'Reiner Berg', 1], [HELEN, 'Helen Berg', 1], [null, 'Gast Gross', 1]]);
-        assert.equal(JSON.parse(zeilen[0].notes).begleitung_ids.length, 2);
+            [[null, 'Gast Gross', 1], [HELEN, 'Helen Berg', 1], [REINER, 'Reiner Berg', 1]]);
+        assert.equal(JSON.parse(zeilen[2].notes).begleitung_ids.length, 2);
         await new Promise((r) => setTimeout(r, 300));
         const anHelen = mails.find((m) => m.to === 'helen@example.ch');
         assert.ok(anHelen, 'Helen bekommt eine Mail');

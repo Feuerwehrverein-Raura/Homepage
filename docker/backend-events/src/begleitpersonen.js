@@ -116,8 +116,8 @@ async function bestehendeAufteilen(pool, log = () => {}) {
           AND COALESCE(cardinality(r.shift_ids), 0) = 0
           AND e.start_date >= NOW() - INTERVAL '1 day'
           AND r.notes ~ '^\\s*\\{'
-          AND jsonb_typeof(r.notes::jsonb -> 'companions') = 'array'
-          AND jsonb_array_length(r.notes::jsonb -> 'companions') > 0`)).rows;
+          AND CASE WHEN jsonb_typeof(r.notes::jsonb -> 'companions') = 'array'
+                   THEN jsonb_array_length(r.notes::jsonb -> 'companions') ELSE 0 END > 0`)).rows;
     let neu = 0;
     for (const z of zeilen) {
         const notes = JSON.parse(z.notes);
