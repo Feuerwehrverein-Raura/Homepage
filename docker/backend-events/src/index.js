@@ -235,7 +235,22 @@ async function notifySlotFreed({ eventId, prevStatus, freedPersons = 1 }) {
 }
 
 
-async function notifyRegistrationChange({ eventId, eventTitle, memberId, guestName, guestEmail, action, shiftIds }) {
+/**
+ * Soll die betroffene Person von einer Aenderung durch Organisator/Vorstand
+ * erfahren? Die Apps und die Website fragen nach und schicken
+ * benachrichtigen: false (Body) bzw. ?benachrichtigen=false (DELETE), wenn
+ * nicht - z.B. beim Loeschen einer doppelten Anmeldung. Ohne Angabe wie
+ * bisher: ja.
+ */
+function sollBenachrichtigen(req) {
+    if (req?.body && req.body.benachrichtigen === false) return false;
+    return String(req?.query?.benachrichtigen ?? '').toLowerCase() !== 'false';
+}
+
+async function notifyRegistrationChange({ eventId, eventTitle, memberId, guestName, guestEmail, action, shiftIds,
+    benachrichtigen = true }) {
+    // Organisator/Vorstand hat "nicht benachrichtigen" gewaehlt.
+    if (benachrichtigen === false) return;
     const titles = {
         added:    `Anmeldung: ${eventTitle}`,
         approved: `Anmeldung bestaetigt: ${eventTitle}`,
@@ -2387,6 +2402,7 @@ app.post('/events/my-event/registrations', authenticateEventOrganizer, async (re
         // Wie beim Eintrag in der App: Person und Organisatoren informieren.
         pool.query('SELECT title FROM events WHERE id = $1', [eventId])
             .then(ev => notifyRegistrationChange({
+                benachrichtigen: sollBenachrichtigen(req),
                 eventId, eventTitle: ev.rows[0]?.title || 'Event',
                 memberId: reg.member_id, guestName: reg.guest_name, guestEmail: reg.guest_email,
                 shiftIds: reg.shift_ids, action: 'added'
@@ -2717,6 +2733,7 @@ app.post('/registrations', authenticateAny, async (req, res) => {
             const eventTitle = event.rows[0]?.title || 'Unbekanntes Event';
 
             notifyRegistrationChange({
+                benachrichtigen: sollBenachrichtigen(req),
                 eventId: event_id, eventTitle,
                 memberId: reg.member_id, guestName: reg.guest_name, guestEmail: reg.guest_email,
                 action: 'added', shiftIds: reg.shift_ids
@@ -3950,6 +3967,7 @@ app.put('/events/:eventId/registrations/:regId/as-organizer', authenticateAny, a
             ? (status === 'approved' ? 'approved' : status === 'rejected' ? 'rejected' : 'updated')
             : 'updated';
         notifyRegistrationChange({
+            benachrichtigen: sollBenachrichtigen(req),
             eventId, eventTitle: event.title,
             memberId: updated?.member_id, guestName: updated?.guest_name, guestEmail: updated?.guest_email,
             shiftIds: updated?.shift_ids,
@@ -3986,6 +4004,7 @@ app.delete('/events/:eventId/registrations/:regId/as-organizer', authenticateAny
         res.json({ success: true, deleted_id: regId });
 
         notifyRegistrationChange({
+            benachrichtigen: sollBenachrichtigen(req),
             eventId, eventTitle: event.title,
             memberId: before.rows[0].member_id,
             guestName: before.rows[0].guest_name, guestEmail: before.rows[0].guest_email,
@@ -4072,6 +4091,7 @@ app.post('/events/:id/registrations-as-organizer', authenticateAny, async (req, 
         const ev = await pool.query('SELECT title FROM events WHERE id=$1', [id]);
         const newReg = eintrag.reg;
         notifyRegistrationChange({
+            benachrichtigen: sollBenachrichtigen(req),
             eventId: id, eventTitle: ev.rows[0]?.title || 'Event',
             memberId: newReg.member_id,
             guestName: newReg.guest_name, guestEmail: newReg.guest_email,
@@ -4241,6 +4261,7 @@ async function organizerActOnRegistration(req, res, newStatus) {
 
         const reg = result.rows[0];
         notifyRegistrationChange({
+            benachrichtigen: sollBenachrichtigen(req),
             eventId, eventTitle: event.rows[0].title,
             memberId: reg.member_id, guestName: reg.guest_name, guestEmail: reg.guest_email,
             shiftIds: reg.shift_ids,

@@ -66,19 +66,33 @@ class _FalscherZugang extends AnlassVerwaltungZugang {
   @override
   Future<void> ablehnen(String a, String r) => _merken('ablehnen', [a, r], null);
   @override
-  Future<bool> anmeldungAendern(String a, VerwalteteAnmeldung r, AnmeldungEntwurf neu) {
+  Future<bool> anmeldungAendern(
+    String a,
+    VerwalteteAnmeldung r,
+    AnmeldungEntwurf neu, {
+    bool benachrichtigen = true,
+  }) {
     final body = neu.aenderungen(AnmeldungEntwurf.aus(r), gast: !r.mitglied);
+    nachrichten['anmeldungAendern'] = benachrichtigen;
     return _merken('anmeldungAendern', [a, r.id, body], body.isNotEmpty);
   }
 
+  /// Ob mit Nachricht an die Person (letzter Aufruf je Methode).
+  final nachrichten = <String, bool>{};
+
   @override
-  Future<void> anmeldungLoeschen(String a, String r) => _merken('anmeldungLoeschen', [a, r], null);
+  Future<void> anmeldungLoeschen(String a, String r, {bool benachrichtigen = true}) {
+    nachrichten['anmeldungLoeschen'] = benachrichtigen;
+    return _merken('anmeldungLoeschen', [a, r], null);
+  }
 
   /// Hinweis, den das Backend beim Eintragen meldet (volle Schicht).
   String? warnung;
   @override
-  Future<String?> personHinzufuegen(String a, NeuePerson p) =>
-      _merken('personHinzufuegen', [a, p.alsJson()], warnung);
+  Future<String?> personHinzufuegen(String a, NeuePerson p, {bool benachrichtigen = true}) {
+    nachrichten['personHinzufuegen'] = benachrichtigen;
+    return _merken('personHinzufuegen', [a, p.alsJson()], warnung);
+  }
   @override
   Future<List<VerzeichnisMitglied>> mitgliederVerzeichnis() => _merken('verzeichnis', [], const [
     VerzeichnisMitglied(id: 'm1', name: 'Erika Muster'),
@@ -133,7 +147,10 @@ class _FalscherZugang extends AnlassVerwaltungZugang {
   }
 
   @override
-  Future<void> schichtLoeschen(String a, String s) => _merken('schichtLoeschen', [a, s], null);
+  Future<void> schichtLoeschen(String a, String s, {bool benachrichtigen = true}) {
+    nachrichten['schichtLoeschen'] = benachrichtigen;
+    return _merken('schichtLoeschen', [a, s], null);
+  }
   @override
   Future<List<Notiz>> notizen(String a) => _merken('notizen', [a], List.of(notizListe));
   @override
@@ -522,6 +539,15 @@ void main() {
   Future<void> anlass(WidgetTester tester, String id) =>
       zeigen(tester, VerwaltungsAnlassScreen(verwaltung: verwaltung(), anlassId: id));
 
+  /// Fragt die App, ob die Person benachrichtigt wird: ja (wie bisher).
+  Future<void> mitNachricht(WidgetTester tester) async {
+    final knopf = find.byKey(const Key('mit-nachricht'));
+    if (knopf.evaluate().isNotEmpty) {
+      await tester.tap(knopf);
+      await tester.pumpAndSettle();
+    }
+  }
+
   Future<void> tippen(WidgetTester tester, Finder f) async {
     if (f.evaluate().isEmpty) {
       await tester.scrollUntilVisible(
@@ -671,6 +697,21 @@ void main() {
     expect(zugang.gab('ablehnen'), isTrue);
   });
 
+  testWidgets('Anmeldung loeschen: fragt, ob die Person eine Nachricht bekommt', (tester) async {
+    await anlass(tester, _essen);
+    await aktion(tester, 'Ändern', anmeldung: _paarGast);
+    await tippen(tester, find.text('Anmeldung löschen'));
+    expect(find.byKey(const Key('benachrichtigen-frage')), findsOneWidget);
+    expect(find.text('Löschen ohne Nachricht'), findsOneWidget);
+    await tippen(tester, find.text('Abbrechen'));
+    expect(zugang.gab('anmeldungLoeschen'), isFalse, reason: 'Abbrechen loescht nichts');
+
+    await tippen(tester, find.text('Anmeldung löschen'));
+    await tippen(tester, find.byKey(const Key('ohne-nachricht')));
+    expect(zugang.letzter('anmeldungLoeschen'), isNotNull);
+    expect(zugang.nachrichten['anmeldungLoeschen'], isFalse);
+  });
+
   testWidgets('Anmeldung aendern: nur Personen, Begleitperson/Allergien/Menue bleiben', (
     tester,
   ) async {
@@ -684,6 +725,7 @@ void main() {
     expect(find.text('Bleibt unverändert'), findsOneWidget);
     await tippen(tester, find.byTooltip('Mehr'));
     await tippen(tester, find.byKey(const Key('anmeldung-speichern')));
+    await mitNachricht(tester);
     final args = zugang.letzter('anmeldungAendern') as List;
     expect(args.last, {'participants': 3});
   });
@@ -733,6 +775,7 @@ void main() {
     await tippen(tester, find.text('Gast'));
     await tester.enterText(find.widgetWithText(TextFormField, 'Name *'), 'Telefon Gast');
     await tippen(tester, find.byKey(const Key('person-eintragen')));
+    await mitNachricht(tester);
     expect((zugang.letzter('personHinzufuegen') as List).last, {
       'guest_name': 'Telefon Gast',
       'participants': 1,
@@ -747,6 +790,7 @@ void main() {
     expect(find.text('Erika Muster'), findsNothing);
     await tippen(tester, find.text('Hans Helfer'));
     await tippen(tester, find.byKey(const Key('person-eintragen')));
+    await mitNachricht(tester);
     expect((zugang.letzter('personHinzufuegen') as List).last, {
       'member_id': 'm2',
       'participants': 1,
@@ -790,6 +834,7 @@ void main() {
     await tester.pumpAndSettle();
     await tippen(tester, find.text('Hans Helfer'));
     await tippen(tester, find.byKey(const Key('person-eintragen')));
+    await mitNachricht(tester);
     expect(zugang.letzter('personHinzufuegen'), [
       _chilbi,
       {
@@ -814,6 +859,7 @@ void main() {
     await tippen(tester, find.byKey(const Key('schicht-wahl-$aufbau')));
     expect(find.text('Für die Schichten'), findsOneWidget);
     await tippen(tester, find.byKey(const Key('person-eintragen')));
+    await mitNachricht(tester);
     expect((zugang.letzter('personHinzufuegen') as List).last, {
       'guest_name': 'Muendlich',
       'participants': 1,
@@ -835,6 +881,7 @@ void main() {
     await tippen(tester, find.byKey(const Key('schicht-wahl-$schicht2')));
     await tippen(tester, find.byKey(const Key('schicht-wahl-$aufbau')));
     await tippen(tester, find.byKey(const Key('anmeldung-speichern')));
+    await mitNachricht(tester);
     expect((zugang.letzter('anmeldungAendern') as List).last, {
       'shift_ids': [aufbau],
     });
@@ -962,6 +1009,7 @@ void main() {
       expect(find.text('Anmeldung ändern'), findsOneWidget);
       await tippen(tester, find.byKey(const Key('schicht-wahl-$_abbau')));
       await tippen(tester, find.byKey(const Key('anmeldung-speichern')));
+      await mitNachricht(tester);
       final args = zugang.letzter('anmeldungAendern') as List;
       expect(args[1], _adrianKueche);
       expect(args.last, {

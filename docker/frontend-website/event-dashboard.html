@@ -235,10 +235,7 @@
                         <p class="text-xs text-gray-500 mt-1">Ohne Auswahl: Anmeldung ohne Schicht.</p>
                     </div>
                     <!-- Gemeinsame Felder -->
-                    <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-1">Anzahl Personen</label>
-                        <input type="number" id="add-p-participants" min="1" value="1" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-fire-500 text-sm">
-                    </div>
+                    <!-- Keine Personenzahl: jede Person ein eigener Eintrag (api-events). -->
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">Bemerkungen</label>
                         <textarea id="add-p-notes" rows="2" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-fire-500 text-sm" placeholder="Optionale Bemerkungen"></textarea>
@@ -797,7 +794,7 @@
                     guest_name: member.name,
                     guest_email: member.email,
                     guest_phone: member.telefon,
-                    participants: parseInt(document.getElementById('add-p-participants').value) || 1,
+                    participants: 1,
                     notes: document.getElementById('add-p-notes').value.trim()
                 };
             } else {
@@ -808,7 +805,7 @@
                     guest_name: name,
                     guest_email: document.getElementById('add-p-email').value.trim(),
                     guest_phone: document.getElementById('add-p-phone').value.trim(),
-                    participants: parseInt(document.getElementById('add-p-participants').value) || 1,
+                    participants: 1,
                     notes: document.getElementById('add-p-notes').value.trim()
                 };
             }
@@ -821,6 +818,10 @@
             // Person inzwischen mit 409 und Text ab).
             const submitBtn = e.target.querySelector('button[type="submit"]');
             if (submitBtn?.disabled) return;
+            // Soll die Person davon erfahren? (Mail/Push von api-events)
+            if (!confirm('Soll die Person eine Nachricht bekommen, dass sie eingetragen wurde?\n\nOK = benachrichtigen, Abbrechen = ohne Nachricht eintragen')) {
+                body.benachrichtigen = false;
+            }
             const submitText = submitBtn?.textContent;
             if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Wird gespeichert...'; }
             try {

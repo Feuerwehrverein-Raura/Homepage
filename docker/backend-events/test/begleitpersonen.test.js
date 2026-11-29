@@ -175,6 +175,19 @@ test('Echter Server: Anmeldung mit Begleitung', { skip: !DB && 'TEST_DATABASE_UR
         assert.match(anHelen.body, /Reiner Berg hat dich für «Anlass 3»/);
     });
 
+    await t.test('Organisator traegt ein: mit oder ohne Nachricht', async () => {
+        const org = jwt.sign({ type: 'event-organizer', event_id: E(2) }, SECRET);
+        const ohne = await senden('/events/my-event/registrations',
+            { guest_name: 'Still Gast', guest_email: 'still@example.ch', benachrichtigen: false }, org);
+        assert.equal(ohne.status, 200, JSON.stringify(ohne.json));
+        const mit = await senden('/events/my-event/registrations',
+            { guest_name: 'Laut Gast', guest_email: 'laut@example.ch' }, org);
+        assert.equal(mit.status, 200);
+        await new Promise((r) => setTimeout(r, 500));
+        assert.ok(mails.some((m) => m.to === 'laut@example.ch'), 'ohne Angabe: Nachricht wie bisher');
+        assert.ok(!mails.some((m) => m.to === 'still@example.ch'), 'benachrichtigen false: keine Mail');
+    });
+
     await t.test('Organisator: mehrere Personen in einem Eintrag abgelehnt', async () => {
         const org = jwt.sign({ type: 'event-organizer', event_id: E(2) }, SECRET);
         const a = await senden('/events/my-event/registrations', { guest_name: 'X Y', participants: 2 }, org);
