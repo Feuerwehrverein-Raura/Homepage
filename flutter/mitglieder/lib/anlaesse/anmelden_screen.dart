@@ -33,6 +33,21 @@ class _AnmeldenScreenState extends State<AnmeldenScreen> {
   final _allergien = TextEditingController();
   final _gewaehlt = <String>{};
   var _personen = 1;
+
+  /// Namen der weiteren Personen (_personen - 1), je eine eigene Anmeldung.
+  final _begleitung = <TextEditingController>[];
+
+  void _personenSetzen(int n) {
+    setState(() {
+      _personen = n;
+      while (_begleitung.length < n - 1) {
+        _begleitung.add(TextEditingController());
+      }
+      while (_begleitung.length > n - 1) {
+        _begleitung.removeLast().dispose();
+      }
+    });
+  }
   var _sendet = false;
   var _geprueft = false;
   String? _fehler;
@@ -55,7 +70,7 @@ class _AnmeldenScreenState extends State<AnmeldenScreen> {
 
   @override
   void dispose() {
-    for (final c in [_name, _email, _telefon, _bemerkung, _allergien]) {
+    for (final c in [_name, _email, _telefon, _bemerkung, _allergien, ..._begleitung]) {
       c.dispose();
     }
     super.dispose();
@@ -102,6 +117,7 @@ class _AnmeldenScreenState extends State<AnmeldenScreen> {
           telefon: _telefon.text,
           bemerkung: _bemerkung.text,
           personen: _alsHelfer ? null : _personen,
+          begleitpersonen: _alsHelfer ? const [] : [for (final c in _begleitung) c.text],
           allergien: _alsHelfer ? null : _allergien.text,
           // In der Reihenfolge der Schichten, nicht des Antippens.
           schichtIds: [
@@ -236,7 +252,7 @@ class _AnmeldenScreenState extends State<AnmeldenScreen> {
                     IconButton(
                       onPressed: _sendet || _personen <= 1
                           ? null
-                          : () => setState(() => _personen--),
+                          : () => _personenSetzen(_personen - 1),
                       icon: const Icon(Icons.remove_circle_outline),
                       tooltip: 'Weniger Personen',
                     ),
@@ -244,12 +260,31 @@ class _AnmeldenScreenState extends State<AnmeldenScreen> {
                     IconButton(
                       onPressed: _sendet || _personen >= 20
                           ? null
-                          : () => setState(() => _personen++),
+                          : () => _personenSetzen(_personen + 1),
                       icon: const Icon(Icons.add_circle_outline),
                       tooltip: 'Mehr Personen',
                     ),
                   ],
                 ),
+                if (_begleitung.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      'Jede weitere Person mit Namen – sie wird einzeln eingetragen. '
+                      'Mitglieder erkennen wir am Namen und informieren sie.',
+                      style: t.textTheme.bodySmall,
+                    ),
+                  ),
+                for (final (i, c) in _begleitung.indexed)
+                  TextFormField(
+                    key: Key('begleitung-$i'),
+                    controller: c,
+                    enabled: !_sendet,
+                    decoration: InputDecoration(labelText: '${i + 2}. Person (Vor- und Nachname) *'),
+                    textCapitalization: TextCapitalization.words,
+                    textInputAction: TextInputAction.next,
+                    validator: (v) => (v ?? '').trim().isEmpty ? 'Bitte Namen angeben.' : null,
+                  ),
                 TextFormField(
                   controller: _allergien,
                   enabled: !_sendet,

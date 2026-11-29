@@ -264,7 +264,6 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
   String _name = '';
   String _email = '';
   String _telefon = '';
-  int _personen = 1;
   String _bemerkung = '';
   late final Set<String> _schichtIds = {...widget.vorauswahl};
   bool _laeuft = false;
@@ -292,7 +291,7 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
           name: _alsGast ? _name : null,
           email: _alsGast ? _email : null,
           telefon: _alsGast ? _telefon : null,
-          personen: _personen,
+          personen: 1,
           bemerkung: _bemerkung,
           // In der Reihenfolge der Schichten, nur die dieses Anlasses.
           schichtIds: [for (final s in _gewaehlteSchichten) s.id],
@@ -459,13 +458,10 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
                     setState(() => an ? _schichtIds.add(id) : _schichtIds.remove(id)),
               ),
             ],
+            // Keine Personenzahl: jede Person ein eigener Eintrag, damit die
+            // Liste so viele Eintraege wie Personen hat (api-events lehnt
+            // mehr als 1 ab).
             const SizedBox(height: 16),
-            ZahlWaehler(
-              titel: 'Personen',
-              wert: _personen,
-              aendern: (n) => setState(() => _personen = n),
-            ),
-            const SizedBox(height: 12),
             TextFormField(
               // Wert mitgeben: weggescrollt baut die Liste das Feld neu.
               initialValue: _bemerkung,

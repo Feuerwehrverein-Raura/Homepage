@@ -468,6 +468,13 @@ void main() {
         find.widgetWithText(TextFormField, 'Allergien / Unverträglichkeiten'),
         'Nüsse',
       );
+      // Ohne Namen der weiteren Personen geht nichts raus.
+      await tester.tap(find.byKey(const Key('anmelden-senden')));
+      await tester.pumpAndSettle();
+      expect(find.text('Bitte Namen angeben.'), findsWidgets);
+      expect(backend.zaehle('POST', '/registrations/public'), 0);
+      await tester.enterText(find.byKey(const Key('begleitung-0')), 'Peter Muster');
+      await tester.enterText(find.byKey(const Key('begleitung-1')), ' Gast Gross ');
       await tester.tap(find.byKey(const Key('anmelden-senden')));
       await tester.pumpAndSettle();
 
@@ -479,6 +486,10 @@ void main() {
         'phone': '+41 79 000 00 00',
         'participants': 3,
         'allergies': 'Nüsse',
+        'companions': [
+          {'name': 'Peter Muster'},
+          {'name': 'Gast Gross'},
+        ],
       });
       expect(
         find.descendant(
