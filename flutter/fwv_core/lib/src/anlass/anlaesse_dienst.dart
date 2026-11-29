@@ -83,6 +83,7 @@ class AnmeldeAnfrage {
     this.bemerkung,
     this.allergien,
     this.schichtIds = const [],
+    this.begleitpersonen = const [],
   });
 
   final AnmeldeArt art;
@@ -101,6 +102,11 @@ class AnmeldeAnfrage {
   /// Nur bei Schicht-Anmeldung.
   final List<String> schichtIds;
 
+  /// Nur bei Teilnahme: Namen der weiteren Personen (personen - 1). Jede wird
+  /// eine eigene Anmeldung; passt ein Name zu einem Mitglied, als Mitglied
+  /// (api-events src/begleitpersonen.js).
+  final List<String> begleitpersonen;
+
   Map<String, Object?> alsJson() {
     final schicht = art == AnmeldeArt.schicht;
     return {
@@ -113,6 +119,11 @@ class AnmeldeAnfrage {
       if (schicht) 'shiftIds': schichtIds,
       if (!schicht) 'participants': personen ?? 1,
       if (!schicht) 'allergies': ?_leerAlsNull(allergien),
+      if (!schicht && begleitpersonen.isNotEmpty)
+        'companions': [
+          for (final n in begleitpersonen)
+            if (n.trim().isNotEmpty) {'name': n.trim()},
+        ],
     };
   }
 }

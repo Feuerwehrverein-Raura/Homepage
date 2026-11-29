@@ -23,6 +23,7 @@ const { STANDARD_ORGANISATOR, ohneOrganisator, istStandardOrganisator } = requir
 const mitorganisatoren = require('./mitorganisatoren');
 const { schichtenPruefen } = require('./schicht-eintrag');
 const doppelteAnmeldung = require('./doppelte-anmeldung');
+const begleitpersonen = require('./begleitpersonen');
 const { pushZielDaten, mitZiel } = require('./push-ziel');
 const { listenLimit } = require('./liste-limit');
 const kasseAnlass = require('./kasse-anlass');
@@ -2332,6 +2333,12 @@ app.post('/events/my-event/registrations', authenticateEventOrganizer, async (re
         if (!member_id && !guest_name) {
             return res.status(400).json({ error: 'Mitglied oder Gastname erforderlich' });
         }
+        if ((parseInt(participants, 10) || 1) > 1) {
+            return res.status(400).json({
+                error: 'Bitte jede Person einzeln eintragen - so stimmt die Anzahl in der Liste.',
+                code: 'einzeln_eintragen'
+            });
+        }
 
         const name = guest_name || '';
         const email = guest_email || '';
@@ -2792,14 +2799,24 @@ async function anmeldungEinfuegen(db, ctx) {
         type === 'shift' ? eindeutig(shiftIds) : null,
         JSON.stringify({
             phone,
-            participants: requestedPersons,
-            companions: (companions && companions.length) ? companions : null,
+            // Begleitpersonen werden eigene Anmeldungen (src/begleitpersonen.js);
+            // hier bleibt nur, wer ohne Namen mitkommt (aeltere Daten).
+            participants: Math.max(1, (requestedPersons || 1) - (companions?.length || 0)),
             shifts, notes,
             meal_selection: meal_selection || null,
             allergies: allergies || null
         })
     ]);
-    return r.rows[0];
+    const reg = r.rows[0];
+    if (type !== 'shift' && companions && companions.length) {
+        reg._begleitung = await begleitpersonen.begleitungAnlegen(db, {
+            eventId: ev.id, haupt: reg, hauptName: name, begleitung: companions
+        });
+        const ids = reg._begleitung.map((b) => b.reg.id);
+        await db.query(`UPDATE registrations SET notes = jsonb_set(notes::jsonb, '{begleitung_ids}', $2::jsonb)::text
+            WHERE id = $1`, [reg.id, JSON.stringify(ids)]);
+    }
+    return reg;
 }
 
 // Teilnehmer-Anmeldung unter der Anmelde-Sperre des Anlasses: ist dieselbe
@@ -2832,6 +2849,8 @@ async function finalizeRegistration(ctx, vorhanden = null) {
     const eventId = ev.id;
 
     const registration = { rows: [vorhanden || await anmeldungEinfuegen(pool, ctx)] };
+    // Eigene Anmeldungen der Begleitpersonen (anmeldungEinfuegen).
+    const begleitung = registration.rows[0]._begleitung || [];
 
     // Push an den Vorstand: neue Anmeldung wartet auf Bestaetigung (pending).
     // Wer sich selbst anmeldet, bekommt keinen Push.
@@ -2889,7 +2908,7 @@ Vielen Dank für Ihre Anmeldung${type === 'shift' ? ' als Helfer/in' : ''}!
 
 ${details}
 
-${requestedPersons ? `Anzahl Personen: ${requestedPersons}` : ''}${mealInfo}
+${requestedPersons ? `Anzahl Personen: ${requestedPersons}` : ''}${begleitung.length ? `\nMit dabei: ${begleitung.map((b) => b.name).join(', ')}` : ''}${mealInfo}
 ${notes ? `\nBemerkungen: ${notes}` : ''}
 
 Wir werden Ihre Anmeldung bearbeiten und uns bei Ihnen melden.
@@ -2908,6 +2927,25 @@ Feuerwehrverein Raura
             'Wir haben deine Anmeldung erhalten und melden uns bei dir.', { eventId }).catch(() => {});
     }
 
+    // Begleitpersonen, die Mitglieder sind: wissen lassen, dass jemand sie
+    // angemeldet hat (src/begleitpersonen.js).
+    const datum = ev.start_date ? new Date(ev.start_date).toLocaleDateString('de-CH',
+        { timeZone: 'Europe/Zurich', day: '2-digit', month: '2-digit', year: 'numeric' }) : null;
+    for (const b of begleitung) {
+        if (!b.mitglied || b.schon) continue;
+        if (b.mitglied.email) {
+            try {
+                await axios.post(`${DISPATCH_API}/email/send`, mitAnlassLogo(ev, begleitpersonen.mitgliedMail({
+                    mitglied: b.mitglied, hauptName: name, anlass: eventTitle, datum
+                })));
+            } catch (e) {
+                console.error('Begleitperson: Mail an Mitglied fehlgeschlagen:', e.message);
+            }
+        }
+        pushToMember(b.mitglied.id, 'event_update', `Angemeldet: ${eventTitle}`,
+            `${name || 'Jemand'} hat dich angemeldet.`, { eventId }).catch(() => {});
+    }
+
     const orgSubject = `Neue Anmeldung für ${eventTitle}`;
     const orgBody = `
 Neue ${type === 'shift' ? 'Helfer-' : 'Teilnehmer-'}Anmeldung eingegangen!
@@ -2916,7 +2954,7 @@ Name: ${name}
 E-Mail: ${email}
 ${phone ? `Telefon: ${phone}` : ''}
 ${shiftInfo}
-${requestedPersons ? `Anzahl Personen: ${requestedPersons}` : ''}${mealInfo}
+${requestedPersons ? `Anzahl Personen: ${requestedPersons}` : ''}${begleitung.length ? `\nMit dabei (je eigene Anmeldung): ${begleitung.map((b) => b.name + (b.mitglied ? ' (Mitglied)' : '') + (b.schon ? ' – war schon angemeldet' : '')).join(', ')}` : ''}${mealInfo}
 ${notes ? `\nBemerkungen: ${notes}` : ''}
     `.trim();
     // Empfaenger nur aus der Datenbank: Frueher galt eine vom Geraet
@@ -3145,6 +3183,13 @@ app.post('/registrations/public', async (req, res) => {
                 .filter(Boolean)
                 .slice(0, 49)
             : [];
+
+        // Mehr als eine Person: jede weitere mit Namen - sie wird eine eigene
+        // Anmeldung (src/begleitpersonen.js).
+        if (type !== 'shift') {
+            const fehlt = begleitpersonen.fehlendeNamen(requestedPersons, companions);
+            if (fehlt) return res.status(400).json({ success: false, message: fehlt, code: 'namen_fehlen' });
+        }
 
         // DEUTSCH: Kontext fuer die Finalisierung buendeln.
         const ctx = {
@@ -3976,6 +4021,12 @@ app.post('/events/:id/registrations-as-organizer', authenticateAny, async (req, 
         const { member_id, guest_name, guest_email, guest_phone, participants, notes } = req.body || {};
         if (!member_id && !guest_name) {
             return res.status(400).json({ error: 'Mitglied oder Gastname erforderlich' });
+        }
+        if ((parseInt(participants, 10) || 1) > 1) {
+            return res.status(400).json({
+                error: 'Bitte jede Person einzeln eintragen - so stimmt die Anzahl in der Liste.',
+                code: 'einzeln_eintragen'
+            });
         }
 
         // Optional gleich in Schichten eintragen (src/schicht-eintrag.js).
@@ -6811,6 +6862,14 @@ app.listen(PORT, () => {
     ensureKasseAnlassSchema()
         .then(() => console.log('TWINT-QR-Schema (Kasse) bereit'))
         .catch(e => console.error('ensureKasseAnlassSchema failed:', e.message));
+
+    // Begleitpersonen bestehender Anmeldungen einmal in eigene Eintraege
+    // aufteilen (src/begleitpersonen.js; danach findet es nichts mehr).
+    // Nur im Betrieb: die Tests legen solche Anmeldungen absichtlich an.
+    if (process.env.NODE_ENV === 'production') {
+        begleitpersonen.bestehendeAufteilen(pool, (m, d) => console.log(m, JSON.stringify(d || {})))
+            .catch(e => console.error('Begleitpersonen aufteilen fehlgeschlagen:', e.message));
+    }
 
     // Schicht-Erinnerung eine Stunde vorher (Push), alle 5 Minuten geprueft.
     // Nur Push: Die Mail kommt schon am Vortag (/reminders/send-daily).

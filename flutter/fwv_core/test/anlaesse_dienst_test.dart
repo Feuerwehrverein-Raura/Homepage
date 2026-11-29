@@ -75,6 +75,7 @@ void main() {
         email: 'gast@example.ch',
         personen: 3,
         allergien: 'Nüsse',
+        begleitpersonen: ['Peter Gast', ' '],
       ),
     );
     expect(e.mussBestaetigen, isTrue);
@@ -86,6 +87,9 @@ void main() {
       'email': 'gast@example.ch',
       'participants': 3,
       'allergies': 'Nüsse',
+      'companions': [
+        {'name': 'Peter Gast'},
+      ],
     });
   });
 

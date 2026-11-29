@@ -244,7 +244,7 @@ test('Echter Server: Doppelklicks ergeben eine Zeile, Paare duerfen', { skip: !D
 
     await t.test('Organisator-Routen: 409 bei derselben Person', async () => {
         const org = jwt.sign({ type: 'event-organizer', event_id: E(4) }, SECRET);
-        const body = { guest_name: 'Hans Gast', guest_email: 'hans@gast.ch', participants: 2 };
+        const body = { guest_name: 'Hans Gast', guest_email: 'hans@gast.ch', participants: 1 };
         const antworten = await Promise.all([1, 2].map(() => senden('/events/my-event/registrations', body, org)));
         assert.deepEqual(antworten.map(a => a.status).sort(), [200, 409]);
         const viaVorstand = await senden(`/events/${E(4)}/registrations-as-organizer`,

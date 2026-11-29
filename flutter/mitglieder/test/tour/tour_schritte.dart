@@ -159,6 +159,8 @@ Future<void> _teilnahme(WidgetTester t, TourGeraet g) async {
   await _tippen(t, find.text('Preisjassen 2026'));
   await _tippen(t, find.byKey(const Key('anlass-anmelden')));
   await _tippen(t, find.byTooltip('Mehr Personen'));
+  await t.enterText(find.byKey(const Key('begleitung-0')), 'Peter Muster');
+  await t.pumpAndSettle();
 }
 
 Future<void> _anmeldung(WidgetTester t, TourGeraet g) async {
