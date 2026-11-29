@@ -6585,6 +6585,10 @@
             // lehnt dieselbe Person inzwischen mit 409 ab - den Text zeigen.
             const saveBtn = document.getElementById('add-person-save');
             if (saveBtn?.disabled) return;
+            // Soll die Person davon erfahren? (Mail/Push von api-events)
+            if (!confirm('Soll die Person eine Nachricht bekommen, dass sie eingetragen wurde?\n\nOK = benachrichtigen, Abbrechen = ohne Nachricht eintragen')) {
+                payload.benachrichtigen = false;
+            }
             const saveText = saveBtn?.textContent;
             if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Wird gespeichert...'; }
             try {

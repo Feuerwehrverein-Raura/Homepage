@@ -518,6 +518,38 @@ Future<bool> nachfragen(
   return antwort ?? false;
 }
 
+/// Vor Aenderungen von Organisator/Vorstand an Anmeldungen: Soll die Person
+/// davon erfahren (Push/E-Mail)? null = abgebrochen, sonst die Antwort.
+/// Z.B. beim Loeschen einer doppelten Anmeldung waere eine Nachricht nur
+/// verwirrend (Rene Kaeslin, Weihnachtshock 2026).
+Future<bool?> benachrichtigenFragen(
+  BuildContext context, {
+  required String titel,
+  required String text,
+  String ohne = 'Ohne Nachricht',
+  String mit = 'Benachrichtigen',
+}) => showDialog<bool>(
+  context: context,
+  builder: (context) => AlertDialog(
+    key: const Key('benachrichtigen-frage'),
+    title: Text(titel),
+    content: Text('$text\n\nSoll die Person eine Nachricht bekommen?'),
+    actions: [
+      TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Abbrechen')),
+      OutlinedButton(
+        key: const Key('ohne-nachricht'),
+        onPressed: () => Navigator.of(context).pop(false),
+        child: Text(ohne),
+      ),
+      FilledButton(
+        key: const Key('mit-nachricht'),
+        onPressed: () => Navigator.of(context).pop(true),
+        child: Text(mit),
+      ),
+    ],
+  ),
+);
+
 /// MIME-Typ fuer die Anzeige: [mimeTyp], sonst aus der Endung von
 /// [dateiname] geraten (aeltere Belege ohne Typ); unbekannt:
 /// `application/octet-stream`.

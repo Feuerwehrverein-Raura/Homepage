@@ -67,12 +67,26 @@ class _AnmeldungBearbeitenScreenState extends State<AnmeldungBearbeitenScreen> {
 
   Future<void> _speichern() async {
     if (!(_form.currentState?.validate() ?? false)) return;
+    // Nur fragen, wenn sich etwas aendert (sonst geht ohnehin nichts raus).
+    var nachricht = false;
+    if (_e.aenderungen(AnmeldungEntwurf.aus(_r), gast: !_r.mitglied).isNotEmpty) {
+      final antwort = await benachrichtigenFragen(
+        context,
+        titel: 'Änderung speichern?',
+        text: 'Die Anmeldung von ${_r.name} wird geändert.',
+        ohne: 'Speichern ohne Nachricht',
+        mit: 'Speichern und benachrichtigen',
+      );
+      if (antwort == null || !mounted) return;
+      nachricht = antwort;
+    }
     setState(() => _laeuft = true);
     try {
       final geschickt = await widget.verwaltung.zugang.anmeldungAendern(
         widget.anlass.anlass.id,
         _r,
         _e,
+        benachrichtigen: nachricht,
       );
       if (!mounted) return;
       meldung(context, geschickt ? 'Anmeldung gespeichert' : 'Nichts geändert');
@@ -85,16 +99,21 @@ class _AnmeldungBearbeitenScreenState extends State<AnmeldungBearbeitenScreen> {
   }
 
   Future<void> _loeschen() async {
-    final ok = await nachfragen(
+    final nachricht = await benachrichtigenFragen(
       context,
       titel: 'Anmeldung löschen?',
       text: 'Die Anmeldung von ${_r.name} wird entfernt.',
-      ja: 'Löschen',
+      ohne: 'Löschen ohne Nachricht',
+      mit: 'Löschen und benachrichtigen',
     );
-    if (!ok || !mounted) return;
+    if (nachricht == null || !mounted) return;
     setState(() => _laeuft = true);
     try {
-      await widget.verwaltung.zugang.anmeldungLoeschen(widget.anlass.anlass.id, _r.id);
+      await widget.verwaltung.zugang.anmeldungLoeschen(
+        widget.anlass.anlass.id,
+        _r.id,
+        benachrichtigen: nachricht,
+      );
       if (!mounted) return;
       meldung(context, 'Anmeldung gelöscht');
       Navigator.of(context).pop(true);
@@ -282,6 +301,14 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
       return;
     }
     if (!(_form.currentState?.validate() ?? false)) return;
+    final nachricht = await benachrichtigenFragen(
+      context,
+      titel: 'Person eintragen?',
+      text: '${_alsGast ? _name.trim() : _mitglied!.name} wird eingetragen.',
+      ohne: 'Eintragen ohne Nachricht',
+      mit: 'Eintragen und benachrichtigen',
+    );
+    if (nachricht == null || !mounted) return;
     setState(() => _laeuft = true);
     try {
       final warnung = await widget.verwaltung.zugang.personHinzufuegen(
@@ -296,6 +323,7 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
           // In der Reihenfolge der Schichten, nur die dieses Anlasses.
           schichtIds: [for (final s in _gewaehlteSchichten) s.id],
         ),
+        benachrichtigen: nachricht,
       );
       if (!mounted) return;
       final wer = _alsGast ? _name.trim() : _mitglied!.name;

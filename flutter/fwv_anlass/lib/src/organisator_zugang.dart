@@ -57,32 +57,38 @@ class OrganisatorZugang extends AnlassVerwaltungZugang {
   Future<bool> anmeldungAendern(
     String anlassId,
     VerwalteteAnmeldung anmeldung,
-    AnmeldungEntwurf neu,
-  ) async {
+    AnmeldungEntwurf neu, {
+    bool benachrichtigen = true,
+  }) async {
     final body = neu.aenderungen(AnmeldungEntwurf.aus(anmeldung), gast: !anmeldung.mitglied);
     if (body.isEmpty) return false;
     await api.put(
       'events/${_e(anlassId)}/registrations/${_e(anmeldung.id)}/as-organizer',
-      daten: body,
+      daten: {...body, if (!benachrichtigen) 'benachrichtigen': false},
     );
     return true;
   }
 
   @override
-  Future<void> anmeldungLoeschen(String anlassId, String anmeldungId) =>
-      api.delete('events/${_e(anlassId)}/registrations/${_e(anmeldungId)}/as-organizer');
+  Future<void> anmeldungLoeschen(String anlassId, String anmeldungId, {bool benachrichtigen = true}) =>
+      api.delete(
+        'events/${_e(anlassId)}/registrations/${_e(anmeldungId)}/as-organizer',
+        daten: benachrichtigen ? null : const {'benachrichtigen': false},
+      );
 
   /// Person von Hand eintragen (gleich bestaetigt), auf Wunsch gleich in
   /// Schichten. Ist eine Schicht voll, traegt das Backend trotzdem ein und
   /// meldet es in `warnung`.
   @override
-  Future<String?> personHinzufuegen(String anlassId, NeuePerson person) async {
+  Future<String?> personHinzufuegen(
+    String anlassId,
+    NeuePerson person, {
+    bool benachrichtigen = true,
+  }) async {
+    final daten = {...person.alsJson(), if (!benachrichtigen) 'benachrichtigen': false};
     final antwort = externerLogin
-        ? await api.post('events/my-event/registrations', daten: person.alsJson())
-        : await api.post(
-            'events/${_e(anlassId)}/registrations-as-organizer',
-            daten: person.alsJson(),
-          );
+        ? await api.post('events/my-event/registrations', daten: daten)
+        : await api.post('events/${_e(anlassId)}/registrations-as-organizer', daten: daten);
     return antwort is Map ? jsonText(antwort['warnung']) : null;
   }
 
@@ -166,8 +172,11 @@ class OrganisatorZugang extends AnlassVerwaltungZugang {
   }
 
   @override
-  Future<void> schichtLoeschen(String anlassId, String schichtId) =>
-      api.delete('events/${_e(anlassId)}/shifts/${_e(schichtId)}/as-organizer');
+  Future<void> schichtLoeschen(String anlassId, String schichtId, {bool benachrichtigen = true}) =>
+      api.delete(
+        'events/${_e(anlassId)}/shifts/${_e(schichtId)}/as-organizer',
+        daten: benachrichtigen ? null : const {'benachrichtigen': false},
+      );
 
   // -------------------------------------------------------------------
   // Notizen

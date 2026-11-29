@@ -247,18 +247,27 @@ class _SchichtFormularState extends State<SchichtFormular> {
   Future<void> _loeschen() async {
     final s = widget.schicht!;
     final belegt = s.app.belegung.besetzt + s.app.belegung.angefragt;
-    final ok = await nachfragen(
-      context,
-      titel: 'Schicht löschen?',
-      text: belegt > 0
-          ? 'Die $belegt Eingeteilten bekommen eine Nachricht, dass die Schicht entfällt.'
-          : 'Die Schicht wird entfernt.',
-      ja: 'Löschen',
-    );
-    if (!ok || !mounted) return;
+    bool nachricht;
+    if (belegt > 0) {
+      final antwort = await benachrichtigenFragen(
+        context,
+        titel: 'Schicht löschen?',
+        text: 'Die Schicht wird entfernt; $belegt ${belegt == 1 ? 'Person ist' : 'Personen sind'} eingeteilt.',
+        ohne: 'Löschen ohne Nachricht',
+        mit: 'Löschen und benachrichtigen',
+      );
+      if (antwort == null) return;
+      nachricht = antwort;
+    } else {
+      if (!await nachfragen(context, titel: 'Schicht löschen?', text: 'Die Schicht wird entfernt.', ja: 'Löschen')) {
+        return;
+      }
+      nachricht = false;
+    }
+    if (!mounted) return;
     setState(() => _laeuft = true);
     try {
-      await _dienst.schichtLoeschen(widget.anlass!.id, s.id);
+      await _dienst.schichtLoeschen(widget.anlass!.id, s.id, benachrichtigen: nachricht);
       if (!mounted) return;
       meldung(context, 'Schicht gelöscht');
       Navigator.of(context).pop(true);

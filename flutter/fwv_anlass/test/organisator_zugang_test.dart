@@ -110,6 +110,24 @@ void main() {
       expect(body(anfragen[2]), {'member_id': 'm1', 'participants': 2});
     });
 
+    test('Ohne Nachricht: benachrichtigen false im Body', () async {
+      final d = dienst();
+      await d.personHinzufuegen('e1', const NeuePerson(mitgliedId: 'm1'), benachrichtigen: false);
+      await d.anmeldungLoeschen('e1', 'r1', benachrichtigen: false);
+      await d.schichtLoeschen('e1', 's1', benachrichtigen: false);
+      await d.anmeldungLoeschen('e1', 'r2');
+      expect(anfragen.map(route), [
+        'POST /events/e1/registrations-as-organizer',
+        'DELETE /events/e1/registrations/r1/as-organizer',
+        'DELETE /events/e1/shifts/s1/as-organizer',
+        'DELETE /events/e1/registrations/r2/as-organizer',
+      ]);
+      expect(body(anfragen[0]), {'member_id': 'm1', 'participants': 1, 'benachrichtigen': false});
+      expect(body(anfragen[1]), {'benachrichtigen': false});
+      expect(body(anfragen[2]), {'benachrichtigen': false});
+      expect(anfragen[3].body, isEmpty, reason: 'mit Nachricht wie bisher: kein Body');
+    });
+
     test('Externer Organisator: events/my-event/…', () async {
       final d = dienst(extern: true);
       await d.bestaetigen('e2', 'r5');
