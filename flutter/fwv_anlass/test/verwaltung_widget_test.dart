@@ -782,6 +782,21 @@ void main() {
     });
   });
 
+  testWidgets('Kein Mitglied gefunden: mit dem gesuchten Namen als Gast eintragen', (tester) async {
+    await anlass(tester, _chilbi);
+    await tippen(tester, find.text('Person'));
+    await tester.enterText(find.byKey(const Key('mitglied-suche')), 'Josua Muster ');
+    await tester.pumpAndSettle();
+    await tippen(tester, find.byKey(const Key('als-gast-eintragen')));
+    expect(find.widgetWithText(TextFormField, 'Josua Muster'), findsOneWidget);
+    await tippen(tester, find.byKey(const Key('person-eintragen')));
+    await mitNachricht(tester);
+    expect((zugang.letzter('personHinzufuegen') as List).last, {
+      'guest_name': 'Josua Muster',
+      'participants': 1,
+    });
+  });
+
   testWidgets('Mitglied aus dem Verzeichnis eintragen', (tester) async {
     await anlass(tester, _chilbi);
     await tippen(tester, find.text('Person'));

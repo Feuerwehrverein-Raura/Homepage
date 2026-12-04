@@ -384,8 +384,20 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
                 subtitle: m.funktion == null ? null : Text(m.funktion!),
                 onTap: () => setState(() => _mitglied = m),
               ),
-            if (treffer.isEmpty)
-              const Padding(padding: EdgeInsets.all(8), child: Text('Niemand gefunden.')),
+            // Kein Mitglied: gleich als Gast weiter, mit dem gesuchten Namen.
+            // Vorher endete die Suche hier (Josua, Weihnachtshock 2026).
+            if (treffer.isEmpty) ...[
+              const Padding(padding: EdgeInsets.all(8), child: Text('Kein Mitglied gefunden.')),
+              FilledButton.tonalIcon(
+                key: const Key('als-gast-eintragen'),
+                onPressed: () => setState(() {
+                  _name = _suche.trim();
+                  _alsGast = true;
+                }),
+                icon: const Icon(Icons.person_add_alt),
+                label: Text('«${_suche.trim()}» als Gast eintragen'),
+              ),
+            ],
           ],
         ],
       );
@@ -491,6 +503,9 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
             // mehr als 1 ab).
             const SizedBox(height: 16),
             TextFormField(
+              // Eigener Schluessel: ohne Schichten steht hier beim Umschalten
+              // auf Gast die E-Mail und uebernaehme sonst diesen Text.
+              key: const Key('person-bemerkung'),
               // Wert mitgeben: weggescrollt baut die Liste das Feld neu.
               initialValue: _bemerkung,
               decoration: const InputDecoration(labelText: 'Bemerkung'),
