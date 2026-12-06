@@ -40,13 +40,10 @@ class _MitgliedWaehlenScreenState extends State<MitgliedWaehlenScreen> {
             );
           }
           if (!v.hasData) return const Center(child: CircularProgressIndicator());
-          final s = _suche.trim().toLowerCase();
+          final s = _suche.trim();
           final treffer = [
             for (final m in v.data!)
-              if (s.isEmpty ||
-                  m.name.toLowerCase().contains(s) ||
-                  (m.email?.toLowerCase().contains(s) ?? false))
-                m,
+              if (suchePasst(m.name, s) || (s.isNotEmpty && suchePasst(m.email ?? '', s))) m,
           ];
           return ListView(
             padding: mitSystemleiste(context, const EdgeInsets.fromLTRB(16, 8, 16, 16)),

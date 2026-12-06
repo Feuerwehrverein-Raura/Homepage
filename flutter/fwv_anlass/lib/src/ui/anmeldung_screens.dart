@@ -292,13 +292,34 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
       if (_schichtIds.contains(s.id)) s,
   ];
 
+  /// Mitglieder, die zur Suche passen (leer, solange das Verzeichnis laedt).
+  List<VerzeichnisMitglied> _treffer(List<VerzeichnisMitglied> alle) => [
+    for (final m in alle)
+      if (suchePasst(m.name, _suche)) m,
+  ];
+
+  /// Geladenes Verzeichnis, fuer "Eintragen" ohne Antippen.
+  List<VerzeichnisMitglied>? _geladen;
+
   Future<void> _speichern() async {
     // Doppeltipp im selben Frame: nur einmal eintragen (das Backend lehnt
     // dieselbe Person sonst mit 409 ab).
     if (_laeuft) return;
     if (!_alsGast && _mitglied == null) {
-      meldung(context, 'Bitte ein Mitglied auswählen.');
-      return;
+      // Name getippt, aber den Treffer nicht angetippt (Ursula Stadelmann,
+      // Weihnachtshock 2026): bei genau einem Treffer den nehmen.
+      final treffer = _suche.trim().isEmpty ? const <VerzeichnisMitglied>[] : _treffer(_geladen ?? const []);
+      if (treffer.length == 1) {
+        setState(() => _mitglied = treffer.single);
+      } else {
+        meldung(
+          context,
+          treffer.isEmpty
+              ? 'Bitte ein Mitglied suchen und in der Liste antippen.'
+              : 'Mehrere passen – bitte das richtige Mitglied in der Liste antippen.',
+        );
+        return;
+      }
     }
     if (!(_form.currentState?.validate() ?? false)) return;
     final nachricht = await benachrichtigenFragen(
@@ -346,11 +367,9 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
           child: Center(child: CircularProgressIndicator()),
         );
       }
-      final s = _suche.trim().toLowerCase();
-      final treffer = [
-        for (final m in v.data!)
-          if (s.isEmpty || m.name.toLowerCase().contains(s)) m,
-      ];
+      _geladen = v.data;
+      final s = _suche.trim();
+      final treffer = _treffer(v.data!);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
