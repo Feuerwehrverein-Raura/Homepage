@@ -38,7 +38,11 @@ class VerfassenAnsicht extends StatefulWidget {
 }
 
 /// Ohne Vorlagen (Fehler) geht das Verfassen trotzdem.
-typedef _Daten = ({List<VorstandMitglied> mitglieder, List<Vorlage> vorlagen});
+typedef _Daten = ({
+  List<VorstandMitglied> mitglieder,
+  List<Vorlage> vorlagen,
+  HelferAuswahl? helfer,
+});
 
 class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
   final _betreff = TextEditingController();
@@ -52,6 +56,10 @@ class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
   (int, int)? _fortschritt;
   VersandErgebnis? _ergebnis;
   final _anhaenge = <Anhang>[];
+
+  /// Helfer dazu nehmen: Standard bei einer Einladung zum Helferanlass an,
+  /// sonst («Auch alle Helfer anfragen») aus. null = noch nicht gewaehlt.
+  bool? _helferAn;
 
   /// Geladener bzw. zuletzt gespeicherter Entwurf (Speichern ueberschreibt ihn).
   String? _entwurfId;
@@ -84,8 +92,18 @@ class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
       (v) => v,
       onError: (_) => const <Vorlage>[],
     );
+    // Helfer duerfen fehlen (kein Helferanlass, kein Recht, Fehler): dann
+    // gibt es den Schalter nicht.
+    final anlassId = widget.entwurf?.anlassId;
+    final helfer = anlassId != null ? _dienst.helferEingeladen(anlassId) : _dienst.helferAlle();
     final mitglieder = await widget.dienste.mitglieder.liste();
-    return (mitglieder: mitglieder, vorlagen: await vorlagen);
+    return (mitglieder: mitglieder, vorlagen: await vorlagen, helfer: await helfer);
+  }
+
+  /// Die Helfer, die mitgehen (leer ohne Schalter oder bei "aus").
+  List<HelferEmpfaenger> _helferWahl(HelferAuswahl? h) {
+    if (h == null || h.helfer.isEmpty) return const [];
+    return (_helferAn ?? h.einladung) ? h.helfer : const [];
   }
 
   bool get _vollstaendig => _betreff.text.trim().isNotEmpty && _text.text.trim().isNotEmpty;
@@ -209,8 +227,8 @@ class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
     if (mounted) setState(() => _vorschauLaedt = false);
   }
 
-  Future<void> _senden(Versandplan plan) async {
-    if (!_vollstaendig || plan.leer) return;
+  Future<void> _senden(Versandplan plan, List<HelferEmpfaenger> helfer) async {
+    if (!_vollstaendig || (plan.leer && !helfer.any((h) => h.mitEmail))) return;
     final mitPost = plan.post.isNotEmpty;
     final ok = await nachfragen(
       context,
@@ -220,6 +238,7 @@ class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
         betreff: _betreff.text,
         staging: _staging,
         anhaenge: [for (final a in _anhaenge) a.dateiname],
+        helfer: helfer,
       ),
       ja: mitPost && !_staging ? 'Senden und Briefe bezahlen' : 'Senden',
       gefaehrlich: mitPost && !_staging,
@@ -236,6 +255,7 @@ class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
       staging: mitPost && _staging,
       anlassId: widget.entwurf?.anlassId,
       anhaenge: List.of(_anhaenge),
+      helfer: helfer,
       fortschritt: (f, g) {
         if (mounted) setState(() => _fortschritt = (f, g));
       },
@@ -246,7 +266,7 @@ class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
       _fortschritt = null;
       _ergebnis = ergebnis;
       // Kein versehentliches zweites Senden an dieselben Leute.
-      if (ergebnis.emails + ergebnis.briefe > 0) {
+      if (ergebnis.emails + ergebnis.briefe + ergebnis.helferEmails > 0) {
         if (_entwurfId case final id?) _dienst.entwurfLoeschen(id).ignore();
         _entwurfId = null;
         _betreff.clear();
@@ -263,6 +283,7 @@ class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
   Widget _inhalt(BuildContext context, _Daten daten, Future<void> Function() neuLaden) {
     final empfaenger = empfaengerWaehlen(daten.mitglieder, _wahl);
     final plan = versandPlanen(empfaenger, _art);
+    final helfer = _helferWahl(daten.helfer);
     final fortschritt = _fortschritt;
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -279,14 +300,14 @@ class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _versandart(context, plan),
-                _empfaenger(context, daten.mitglieder, empfaenger, plan),
+                _empfaenger(context, daten.mitglieder, empfaenger, plan, daten.helfer, helfer),
               ],
             ),
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _inhaltKarte(context, daten.vorlagen, neuLaden),
-                _vorschauUndSenden(context, plan, empfaenger, fortschritt),
+                _vorschauUndSenden(context, plan, empfaenger, helfer, fortschritt),
               ],
             ),
           ],
@@ -334,6 +355,8 @@ class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
     List<VorstandMitglied> alle,
     List<VorstandMitglied> empfaenger,
     Versandplan plan,
+    HelferAuswahl? helferAuswahl,
+    List<HelferEmpfaenger> helfer,
   ) {
     final t = Theme.of(context);
     final zahlen = {
@@ -398,9 +421,51 @@ class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
           ),
         },
         const SizedBox(height: 12),
-        VersandZahlen(key: const Key('versand-zahlen'), gewaehlt: empfaenger.length, plan: plan),
+        VersandZahlen(
+          key: const Key('versand-zahlen'),
+          gewaehlt: empfaenger.length,
+          plan: plan,
+          helfer: helfer.where((h) => h.mitEmail).length,
+        ),
+        if (helferAuswahl != null && helferAuswahl.helfer.isNotEmpty)
+          ..._helferTeil(context, helferAuswahl, helfer),
       ],
     );
+  }
+
+  /// Schalter fuer die Helfer aus dem Register: bei einer Einladung zum
+  /// Helferanlass «Helfer einladen (N)» (an), sonst «Auch alle Helfer
+  /// anfragen (N)» (aus). Helfer bekommen immer eine E-Mail, nie einen Brief.
+  List<Widget> _helferTeil(BuildContext context, HelferAuswahl auswahl, List<HelferEmpfaenger> an) {
+    final namen = [for (final h in auswahl.helfer) h.name];
+    final zeigen = namen.take(8).join(', ');
+    final rest = namen.length - 8;
+    final ohne = auswahl.ohneEmail;
+    return [
+      SwitchListTile(
+        key: const Key('versand-helfer'),
+        contentPadding: EdgeInsets.zero,
+        value: an.isNotEmpty,
+        onChanged: _sendet ? null : (v) => setState(() => _helferAn = v),
+        title: Text(
+          auswahl.einladung
+              ? 'Helfer einladen (${auswahl.helfer.length})'
+              : 'Auch alle Helfer anfragen (${auswahl.helfer.length})',
+        ),
+        subtitle: Text(
+          '${rest > 0 ? '$zeigen … und $rest weitere' : zeigen}\n'
+          'Helfer bekommen immer eine E-Mail, nie einen Brief.',
+        ),
+        isThreeLine: true,
+      ),
+      if (an.isNotEmpty && ohne.isNotEmpty)
+        Hinweis(
+          key: const Key('versand-helfer-ohne-email'),
+          text:
+              'Ohne E-Mail-Adresse, bitte telefonisch einladen: '
+              '${[for (final h in ohne) h.telefon == null ? h.name : '${h.name} (${h.telefon})'].join(', ')}.',
+        ),
+    ];
   }
 
   Future<void> _anhangWaehlen(Future<GewaehlteDatei?> Function() waehlen) async {
@@ -601,8 +666,10 @@ class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
     BuildContext context,
     Versandplan plan,
     List<VorstandMitglied> empfaenger,
+    List<HelferEmpfaenger> helfer,
     (int, int)? fortschritt,
   ) {
+    final nurHelfer = plan.leer && helfer.any((h) => h.mitEmail);
     final t = Theme.of(context);
     final probe = plan.email.firstOrNull ?? empfaenger.firstOrNull;
     final briefProbe = plan.post.firstOrNull;
@@ -652,7 +719,9 @@ class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
         ],
         FilledButton.icon(
           key: const Key('versand-senden'),
-          onPressed: _vollstaendig && !plan.leer && !_sendet ? () => _senden(plan) : null,
+          onPressed: _vollstaendig && (!plan.leer || nurHelfer) && !_sendet
+              ? () => _senden(plan, helfer)
+              : null,
           icon: _sendet
               ? const SizedBox.square(
                   dimension: 18,
@@ -661,7 +730,7 @@ class _VerfassenAnsichtState extends State<VerfassenAnsicht> {
               : const Icon(Icons.send),
           label: Text(_sendet ? 'Wird gesendet …' : 'Senden …'),
         ),
-        if (!_vollstaendig || plan.leer)
+        if (!_vollstaendig || (plan.leer && !nurHelfer))
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(

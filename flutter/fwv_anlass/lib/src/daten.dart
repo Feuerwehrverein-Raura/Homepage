@@ -15,6 +15,7 @@ import 'modelle.dart';
 class NeuePerson {
   const NeuePerson({
     this.mitgliedId,
+    this.helferId,
     this.name,
     this.email,
     this.telefon,
@@ -24,6 +25,10 @@ class NeuePerson {
   });
 
   final String? mitgliedId;
+
+  /// Person aus dem Helfer-Register: der Server nimmt Name, E-Mail und
+  /// Telefon von dort (`helfer_id`, ohne `member_id`/`guest_*`).
+  final String? helferId;
   final String? name;
   final String? email;
   final String? telefon;
@@ -33,13 +38,14 @@ class NeuePerson {
   /// Schichten, in die die Person eingetragen wird; leer = ohne Schicht.
   final List<String> schichtIds;
 
-  bool get gueltig => mitgliedId != null || (name?.trim().isNotEmpty ?? false);
+  bool get gueltig => mitgliedId != null || helferId != null || (name?.trim().isNotEmpty ?? false);
 
   Map<String, Object?> alsJson() {
     String? t(String? s) => (s == null || s.trim().isEmpty) ? null : s.trim();
-    final gast = mitgliedId == null;
+    final gast = mitgliedId == null && helferId == null;
     return {
       'member_id': ?mitgliedId,
+      'helfer_id': ?helferId,
       if (gast) 'guest_name': ?t(name),
       if (gast) 'guest_email': ?t(email),
       if (gast) 'guest_phone': ?t(telefon),
@@ -97,6 +103,92 @@ class VerzeichnisMitglied {
   final String? email;
   final String? telefon;
   final String? funktion;
+}
+
+/// Eintrag im Helfer-Register (`GET helfer`): Nichtmitglieder, die in einer
+/// Schicht mitgearbeitet haben und zum Helferanlass eingeladen werden.
+class Helfer {
+  const Helfer({
+    required this.id,
+    required this.name,
+    this.email,
+    this.telefon,
+    this.notiz,
+    this.aktiv = true,
+    this.einsaetze = 0,
+    this.zuletzt,
+  });
+
+  factory Helfer.ausJson(Map<String, dynamic> m) => Helfer(
+    id: jsonText(m['id']) ?? '',
+    name: jsonText(m['name']) ?? '',
+    email: jsonText(m['email']),
+    telefon: jsonText(m['telefon']),
+    notiz: jsonText(m['notiz']),
+    aktiv: jsonWahr(m['aktiv']) ?? true,
+    einsaetze: jsonZahl(m['einsaetze']) ?? 0,
+    zuletzt: DateTime.tryParse(jsonText(m['zuletzt']) ?? '')?.toLocal(),
+  );
+
+  final String id;
+  final String name;
+  final String? email;
+  final String? telefon;
+  final String? notiz;
+  final bool aktiv;
+
+  /// Wie oft in einer Schicht mitgearbeitet.
+  final int einsaetze;
+
+  /// Letzter Einsatz; null, wenn noch keiner.
+  final DateTime? zuletzt;
+
+  /// "3 Einsätze · zuletzt 11.2026".
+  String get einsaetzeText {
+    final n = einsaetze == 1 ? '1 Einsatz' : '$einsaetze Einsätze';
+    final z = zuletzt;
+    if (z == null) return n;
+    return '$n · zuletzt ${z.month.toString().padLeft(2, '0')}.${z.year}';
+  }
+}
+
+/// Body fuer `POST helfer` und `PUT helfer/:id`.
+class HelferEntwurf {
+  const HelferEntwurf({this.name = '', this.email = '', this.telefon = '', this.notiz = ''});
+
+  factory HelferEntwurf.aus(Helfer h) => HelferEntwurf(
+    name: h.name,
+    email: h.email ?? '',
+    telefon: h.telefon ?? '',
+    notiz: h.notiz ?? '',
+  );
+
+  final String name;
+  final String email;
+  final String telefon;
+  final String notiz;
+
+  /// Neuer Helfer: nur Ausgefuelltes.
+  Map<String, Object?> alsNeuJson() {
+    String? t(String s) => s.trim().isEmpty ? null : s.trim();
+    return {
+      'name': name.trim(),
+      'email': ?t(email),
+      'telefon': ?t(telefon),
+      'notiz': ?t(notiz),
+    };
+  }
+
+  /// Nur Geaendertes; ein geleertes Feld geht als null (loescht es).
+  Map<String, Object?> aenderungen(HelferEntwurf alt) {
+    String? t(String s) => s.trim().isEmpty ? null : s.trim();
+    return {
+      if (name.trim() != alt.name.trim()) 'name': name.trim(),
+      if (t(email) != t(alt.email)) 'email': t(email),
+      if (t(telefon) != t(alt.telefon)) 'telefon': t(telefon),
+      if (t(notiz) != t(alt.notiz)) 'notiz': t(notiz),
+    };
+  }
 }
 
 /// Antwort von notify-registrants: wie viele wie erreicht wurden.

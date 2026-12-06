@@ -68,6 +68,12 @@ class VersandErgebnis {
   var emails = 0;
   var emailsUebersprungen = 0;
   var briefe = 0;
+
+  /// E-Mails an Helfer aus dem Helfer-Register.
+  var helferEmails = 0;
+
+  /// Helfer ohne E-Mail-Adresse: muessen telefonisch erreicht werden.
+  final helferOhneEmail = <String>[];
   final fehler = <Fehlschlag>[];
 
   /// Versand abgebrochen (keine Verbindung) - der Rest ging nicht raus.
@@ -111,6 +117,36 @@ class VersandDienst {
   const VersandDienst(this.api);
 
   final ApiClient api;
+
+  /// Helfer, die zu einem Anlass eingeladen sind (`GET events/:id/helfer-eingeladen`,
+  /// nur Vorstand). null: der Anlass ist kein Helferanlass oder die Abfrage
+  /// ging schief - dann gibt es keinen Schalter.
+  Future<HelferAuswahl?> helferEingeladen(String anlassId) async {
+    try {
+      final j = await api.get('events/${Uri.encodeComponent(anlassId)}/helfer-eingeladen');
+      if (j is! Map || j['helferanlass'] != true) return null;
+      return HelferAuswahl(helfer: _helferListe(j['helfer']), einladung: true);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Alle aktiven Helfer des Registers (`GET helfer`) - fuer «Auch alle Helfer
+  /// anfragen». null bei Fehler oder leerem Register.
+  Future<HelferAuswahl?> helferAlle() async {
+    try {
+      final liste = _helferListe(await api.get('helfer'));
+      return liste.isEmpty ? null : HelferAuswahl(helfer: liste, einladung: false);
+    } on Object {
+      return null;
+    }
+  }
+
+  static List<HelferEmpfaenger> _helferListe(Object? j) => [
+    if (j is List)
+      for (final h in j)
+        if (h is Map) HelferEmpfaenger.ausJson(Map<String, dynamic>.from(h)),
+  ];
 
   Future<List<Vorlage>> vorlagen() async => jsonListe(await api.get('templates'), Vorlage.ausJson);
 
@@ -253,12 +289,13 @@ class VersandDienst {
     required bool staging,
     String? anlassId,
     List<Anhang> anhaenge = const [],
+    List<HelferEmpfaenger> helfer = const [],
     Fortschritt? fortschritt,
   }) async {
     final ergebnis = VersandErgebnis(staging: staging);
     final mailAnhaenge = [for (final a in anhaenge) a.json];
     final briefAnhaenge = [for (final a in anhaenge.where((a) => a.istPdf)) a.json];
-    final gesamt = plan.email.length + plan.post.length;
+    final gesamt = plan.email.length + plan.post.length + helfer.length;
     var fertig = 0;
     fortschritt?.call(0, gesamt);
 
@@ -322,6 +359,44 @@ class VersandDienst {
         _fehler(ergebnis, e, [mitgliedName(m)], 'Brief');
       }
       fortschritt?.call(++fertig, gesamt);
+    }
+
+    // Helfer aus dem Register: nur E-Mail, gleicher Text und Anhaenge. Das
+    // Backend meldet in `ohne_email`, wen es ohne Adresse nicht erreicht hat.
+    for (var i = 0; i < helfer.length && !ergebnis.abgebrochen; i += versandPaket) {
+      final paket = helfer.skip(i).take(versandPaket).toList();
+      try {
+        final j = await api.post(
+          'email/helfer',
+          daten: {
+            'helfer_ids': [for (final h in paket) h.id],
+            'subject': betreff.trim(),
+            'body': text,
+            'layout': anlassId == null ? 'standard' : 'einladung',
+            'event_id': ?anlassId,
+            if (anlassId != null) 'text_vollstaendig': true,
+            if (mailAnhaenge.isNotEmpty) 'attachments': mailAnhaenge,
+          },
+        );
+        final antwort = j is Map ? j : const {};
+        ergebnis.helferEmails += jsonZahl(antwort['success']) ?? 0;
+        if (antwort['ohne_email'] case final List l) {
+          ergebnis.helferOhneEmail.addAll([for (final n in l) ?jsonText(n)]);
+        }
+        final namen = {for (final h in paket) h.id: h.name};
+        for (final r in antwort['results'] is List ? antwort['results'] as List : const []) {
+          if (r is Map && r['success'] != true) {
+            ergebnis.fehler.add((
+              name: '${namen[jsonText(r['helfer_id'])] ?? 'Helfer'} (Helfer)',
+              grund: jsonText(r['error']) ?? 'unbekannt',
+            ));
+          }
+        }
+      } on Object catch (e) {
+        _fehler(ergebnis, e, [for (final h in paket) h.name], 'Helfer');
+      }
+      fertig += paket.length;
+      fortschritt?.call(fertig, gesamt);
     }
     return ergebnis;
   }

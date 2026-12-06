@@ -221,6 +221,26 @@ void main() {
       expect((b['pdf_attachment'], b['pdf_filename']), ('JVBERg==', 'gv.pdf'));
     });
 
+    test('Helferanlass: helfer_einladen nur, wenn eingeschaltet; Aenderung als Diff', () async {
+      await vorstand.anlassAnlegen(AnlassEntwurf(titel: 'Weihnachtshock', helferEinladen: true));
+      expect((body(ohneOptionen().single) as Map)['helfer_einladen'], isTrue);
+      expect(AnlassEntwurf(titel: 'x').alsNeuJson().containsKey('helfer_einladen'), isFalse);
+
+      const anlass = Anlass(id: 'e1', titel: 'Hock', helferEinladen: true);
+      final original = AnlassEntwurf.aus(anlass);
+      expect(original.helferEinladen, isTrue);
+      expect(AnlassEntwurf.aus(anlass).aenderungen(original), isEmpty);
+      expect(
+        (AnlassEntwurf.aus(anlass)..helferEinladen = false).aenderungen(original),
+        {'helfer_einladen': false},
+      );
+      expect(
+        Anlass.ausJson({'id': 'e2', 'title': 'x', 'helfer_einladen': true}).helferEinladen,
+        isTrue,
+      );
+      expect(Anlass.ausJson({'id': 'e2', 'title': 'x'}).helferEinladen, isFalse);
+    });
+
     test('Ausflug: keine Anmeldung; Sonstiges: Anmeldung nur, wenn eingeschaltet', () {
       final ausflug = AnlassEntwurf(titel: 'A', kategorie: 'Ausflug', anmeldungVerlangt: true)
         ..anmeldeschluss = Zeitpunkt(DateTime(2027, 1, 1));

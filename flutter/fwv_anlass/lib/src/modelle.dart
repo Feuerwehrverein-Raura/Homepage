@@ -521,6 +521,7 @@ class AnlassEntwurf {
     this.anmeldungVerlangt = false,
     this.menueOptionen = const [],
     this.datumOffen = false,
+    this.helferEinladen = false,
     this.organisator,
   });
 
@@ -543,6 +544,7 @@ class AnlassEntwurf {
         anmeldungVerlangt: a.anmeldungVerlangt,
         menueOptionen: List.of(a.menueOptionen),
         datumOffen: datumOffen ?? a.app.datumOffen,
+        helferEinladen: a.helferEinladen,
         organisator: organisator,
       );
 
@@ -563,6 +565,10 @@ class AnlassEntwurf {
   /// Termin steht noch nicht fest (`datum_offen`, nur Vorstand): der Beginn
   /// dient dann nur der Einordnung und wird nirgends angezeigt.
   bool datumOffen;
+
+  /// Helferanlass (`helfer_einladen`, nur Vorstand): wer seit dem letzten
+  /// Helferanlass in einer Schicht geholfen hat, wird eingeladen.
+  bool helferEinladen;
 
   /// Organisator (nur Vorstand); null: das Formular fasst ihn nicht an.
   OrganisatorAngabe? organisator;
@@ -602,6 +608,7 @@ class AnlassEntwurf {
       'start_date': beginn?.alsDb(),
       'end_date': ende?.alsDb(),
       'datum_offen': datumOffen,
+      if (helferEinladen) 'helfer_einladen': true,
       'location': leer(ort),
       'description': leer(beschreibung),
       'cost': leer(kosten),
@@ -643,6 +650,7 @@ class AnlassEntwurf {
         'registration_required': anmeldungVerlangt,
       if (!_gleich(menue, menueAlt)) 'meal_options': menue.isEmpty ? null : menue,
       if (datumOffen != original.datumOffen) 'datum_offen': datumOffen,
+      if (helferEinladen != original.helferEinladen) 'helfer_einladen': helferEinladen,
       if (organisator case final o? when !o.gleich(original.organisator)) ...o.alsJson(),
       ..._pdf,
     };

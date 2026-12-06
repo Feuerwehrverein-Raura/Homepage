@@ -30,6 +30,7 @@ class Anlass {
     this.menueOptionen = const [],
     this.pdfDateiname,
     this.twintQrUrl,
+    this.helferEinladen = false,
     this.app = const AnlassApp(),
     this.schichten = const [],
   });
@@ -58,6 +59,7 @@ class Anlass {
       ],
       pdfDateiname: jsonText(m['pdf_filename']),
       twintQrUrl: jsonText(m['twint_qr_url']),
+      helferEinladen: jsonWahr(m['helfer_einladen']) ?? false,
       app: AnlassApp.ausJson(m['app']),
       schichten: jsonListe(m['shifts'], Schicht.ausJson),
     );
@@ -100,6 +102,10 @@ class Anlass {
   /// Eigener TWINT-QR fuer die Kasse (`GET events/:id/twint-qr?v=…`,
   /// relativ zur API), sonst null - dann gilt an der Kasse der Vereins-QR.
   final String? twintQrUrl;
+
+  /// Helferanlass (`helfer_einladen`): die Helfer aus dem Helfer-Register
+  /// werden eingeladen.
+  final bool helferEinladen;
   final AnlassApp app;
   final List<Schicht> schichten;
 

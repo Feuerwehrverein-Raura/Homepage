@@ -644,6 +644,19 @@ class _AnlassBearbeitenScreenState extends State<AnlassBearbeitenScreen> {
                     value: _e.datumOffen,
                     onChanged: (v) => setState(() => _e.datumOffen = v),
                   ),
+                // Nur Vorstand: der Server ignoriert das Feld beim Organisator.
+                if (_vorstand)
+                  SwitchListTile(
+                    key: const Key('anlass-helfer-einladen'),
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Helferanlass – Helfer einladen'),
+                    subtitle: const Text(
+                      'Wer seit dem letzten Helferanlass in einer Schicht geholfen hat, '
+                      'ist eingeladen.',
+                    ),
+                    value: _e.helferEinladen,
+                    onChanged: (v) => setState(() => _e.helferEinladen = v),
+                  ),
                 const SizedBox(height: 12),
                 TextFormField(
                   initialValue: _e.ort,

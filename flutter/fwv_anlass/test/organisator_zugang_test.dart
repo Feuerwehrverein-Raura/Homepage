@@ -94,6 +94,118 @@ void main() {
     expect(anfragen.map(route), ['PUT /events/my-event/twint-qr', 'DELETE /events/my-event/twint-qr']);
   });
 
+  group('Helfer-Register', () {
+    test('Helfer.ausJson: Einsaetze, letzter Einsatz, leere Felder', () {
+      final h = Helfer.ausJson({
+        'id': 'h1',
+        'name': 'Heidi Helferin',
+        'email': 'heidi@example.ch',
+        'telefon': ' ',
+        'notiz': null,
+        'aktiv': true,
+        'einsaetze': 3,
+        'zuletzt': '2026-11-28T10:00:00.000Z',
+      });
+      expect((h.id, h.name, h.email, h.telefon, h.notiz), ('h1', 'Heidi Helferin', 'heidi@example.ch', null, null));
+      expect((h.aktiv, h.einsaetze), (true, 3));
+      expect(h.einsaetzeText, '3 Einsätze · zuletzt 11.2026');
+      final neu = Helfer.ausJson({'id': 'h2', 'name': 'Peter', 'einsaetze': 1, 'zuletzt': null});
+      expect(neu.einsaetzeText, '1 Einsatz');
+      expect(Helfer.ausJson({'id': 'h3', 'name': 'X', 'aktiv': false}).aktiv, isFalse);
+    });
+
+    test('NeuePerson mit helferId: helfer_id statt member_id/guest_*', () {
+      expect(const NeuePerson(helferId: 'h1', name: 'Heidi', email: 'h@x.ch', bemerkung: 'tel.').alsJson(), {
+        'helfer_id': 'h1',
+        'participants': 1,
+        'notes': 'tel.',
+      });
+      expect(const NeuePerson(helferId: 'h1').gueltig, isTrue);
+    });
+
+    test('Person mit helfer_id geht an dieselben Routen (Mitglied und externer Login)', () async {
+      await dienst().personHinzufuegen(
+        'e1',
+        const NeuePerson(helferId: 'h1', schichtIds: ['s1']),
+        benachrichtigen: false,
+      );
+      await dienst(extern: true).personHinzufuegen('e1', const NeuePerson(helferId: 'h1'));
+      expect(anfragen.map(route), [
+        'POST /events/e1/registrations-as-organizer',
+        'POST /events/my-event/registrations',
+      ]);
+      expect(body(anfragen[0]), {
+        'helfer_id': 'h1',
+        'participants': 1,
+        'shift_ids': ['s1'],
+        'benachrichtigen': false,
+      });
+      expect(body(anfragen[1]), {'helfer_id': 'h1', 'participants': 1});
+    });
+
+    test('Liste, anlegen, aendern (nur Geaendertes), entfernen - auch externer Login', () async {
+      for (final extern in [false, true]) {
+        anfragen.clear();
+        antwort = (a) => switch ('${a.method} ${a.url.path}') {
+          'GET /helfer' => [
+            {'id': 'h1', 'name': 'Heidi', 'einsaetze': 2},
+          ],
+          'POST /helfer' => {'id': 'h9', 'name': 'Maria Neu'},
+          _ => {'success': true},
+        };
+        final d = dienst(extern: extern);
+        expect((await d.helferListe()).single.name, 'Heidi');
+        await d.helferListe(alle: true);
+        final h = await d.helferAnlegen(
+          const HelferEntwurf(name: ' Maria Neu ', email: 'm@x.ch', telefon: '  ', notiz: ''),
+        );
+        expect(h.id, 'h9');
+        const alt = Helfer(id: 'h1', name: 'Heidi', email: 'alt@x.ch', telefon: '079 1');
+        expect(await d.helferAendern(alt, HelferEntwurf.aus(alt)), isFalse, reason: 'nichts zu senden');
+        expect(
+          await d.helferAendern(
+            alt,
+            const HelferEntwurf(name: 'Heidi', email: 'neu@x.ch', telefon: '', notiz: 'Bar'),
+          ),
+          isTrue,
+        );
+        await d.helferEntfernen('h1');
+        expect(anfragen.map(route), [
+          'GET /helfer',
+          'GET /helfer',
+          'POST /helfer',
+          'PUT /helfer/h1',
+          'DELETE /helfer/h1',
+        ]);
+        expect(anfragen[1].url.queryParameters, {'alle': 'true'});
+        expect(anfragen[0].url.queryParameters, isEmpty);
+        expect(body(anfragen[2]), {'name': 'Maria Neu', 'email': 'm@x.ch'});
+        expect(body(anfragen[3]), {'email': 'neu@x.ch', 'telefon': null, 'notiz': 'Bar'});
+      }
+    });
+
+    test('Fehler des Servers (409) bleiben mit Text und Status erhalten', () async {
+      final api = ApiClient(
+        http: MockClient(
+          (a) async => http.Response.bytes(
+            utf8.encode(
+              jsonEncode({'code': 'ist_mitglied', 'error': 'Erika Muster ist Mitglied und darum schon eingeladen.'}),
+            ),
+            409,
+          ),
+        ),
+      );
+      await expectLater(
+        OrganisatorZugang(api).helferAnlegen(const HelferEntwurf(name: 'Erika Muster')),
+        throwsA(
+          isA<ApiFehler>()
+              .having((e) => e.status, 'status', 409)
+              .having((e) => e.meldung, 'meldung', 'Erika Muster ist Mitglied und darum schon eingeladen.'),
+        ),
+      );
+    });
+  });
+
   group('Routen je nach Zugang', () {
     test('Mitglied: …-as-organizer', () async {
       final d = dienst();
