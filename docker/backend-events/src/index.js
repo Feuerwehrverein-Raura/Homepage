@@ -3022,6 +3022,44 @@ async function mitgliedAusToken(req) {
     return m.rows[0] || null;
 }
 
+// Nachgemeldete Begleitpersonen melden: Vorstand-Push, Mail an Mitglieder
+// ("X hat dich angemeldet"), Mail an Organisator und Mitorganisatoren.
+async function begleitungMelden({ ev, hauptName, memberId, neu }) {
+    if (!neu.length) return;
+    const datum = ev.start_date ? new Date(ev.start_date).toLocaleDateString('de-CH',
+        { timeZone: 'Europe/Zurich', day: '2-digit', month: '2-digit', year: 'numeric' }) : null;
+    for (const b of neu) {
+        vorstandMelden('anmeldung', { id: ev.id, name: b.name, anlass: ev.title }, memberId || null);
+        if (!b.mitglied) continue;
+        if (b.mitglied.email) {
+            try {
+                await axios.post(`${DISPATCH_API}/email/send`, mitAnlassLogo(ev, begleitpersonen.mitgliedMail({
+                    mitglied: b.mitglied, hauptName, anlass: ev.title, datum })));
+            } catch (e) {
+                console.error('Begleitperson: Mail an Mitglied fehlgeschlagen:', e.message);
+            }
+        }
+        pushToMember(b.mitglied.id, 'event_update', `Angemeldet: ${ev.title}`,
+            `${hauptName || 'Jemand'} hat dich angemeldet.`, { eventId: ev.id }).catch(() => {});
+    }
+    const notifyEmail = ev.category === 'GV'
+        ? 'vorstand@fwv-raura.ch'
+        : (ev.organizer_email || process.env.CONTACT_EMAIL || 'kontakt@fwv-raura.ch');
+    const empfaenger = ev.category === 'GV'
+        ? [notifyEmail]
+        : mitorganisatoren.empfaengerListe(notifyEmail, await mitorganisatorenEmails(ev.id));
+    const text = `Nachmeldung für ${ev.title}\n\n${hauptName || 'Eine angemeldete Person'} hat weitere Personen angemeldet `
+        + `(je eine eigene Anmeldung):\n${neu.map((b) => `- ${b.name}${b.mitglied ? ' (Mitglied)' : ''}`).join('\n')}`;
+    for (const to of empfaenger) {
+        try {
+            await axios.post(`${DISPATCH_API}/email/send`, mitAnlassLogo(ev, {
+                to, subject: `Neue Anmeldung für ${ev.title}`, body: text, event_id: ev.id, sammeln: true }));
+        } catch (e) {
+            console.error('Nachmeldung: Mail an Organisator fehlgeschlagen:', e.message);
+        }
+    }
+}
+
 app.post('/registrations/public', async (req, res) => {
     try {
         // eventTitle und organizerEmail (aeltere Clients schicken sie noch)
@@ -3131,6 +3169,30 @@ app.post('/registrations/public', async (req, res) => {
                 });
             }
         }
+        // DEUTSCH: Begleitpersonen (Namen der weiteren Personen) — vom Formular
+        // mitgeschickt, sanitisiert (max 49 Namen, je max 100 Zeichen).
+        // DEUTSCH: Begleitpersonen — Objekte {name, email?, phone?}; blanke Strings
+        // (aeltere Frontend-Version) werden als {name} uebernommen.
+        const companions = Array.isArray(req.body.companions)
+            ? req.body.companions
+                .map((c) => {
+                    if (typeof c === 'string') {
+                        const n = c.trim().substring(0, 100);
+                        return n ? { name: n } : null;
+                    }
+                    const n = String(c?.name || '').trim().substring(0, 100);
+                    if (!n) return null;
+                    const o = { name: n };
+                    const em = String(c?.email || '').trim().substring(0, 200);
+                    const ph = String(c?.phone || '').trim().substring(0, 50);
+                    if (em) o.email = em;
+                    if (ph) o.phone = ph;
+                    return o;
+                })
+                .filter(Boolean)
+                .slice(0, 49)
+            : [];
+
         // Teilnehmer: dieselbe Person nicht zweimal (src/doppelte-anmeldung.js).
         // Frueher sperrte hier schon dieselbe E-Mail - auch Paare mit
         // gemeinsamer Adresse, die sich je selbst anmelden wollten. Jetzt
@@ -3144,10 +3206,47 @@ app.post('/registrations/public', async (req, res) => {
             isMember,
             message: doppelteAnmeldung.hinweisSelbst(bestehend, requestedPersons)
         });
+        // Schon angemeldet und weitere Personen genannt: die nachmelden statt
+        // sie stillschweigend fallen zu lassen (Josua, Weihnachtshock 2026).
+        // Nur eingeloggt (Token): ohne Token koennte sonst jeder mit Name und
+        // Adresse einer angemeldeten Person Gaeste ohne Bestaetigung anhaengen.
+        const nachmelden = async (bestehend) => {
+            const ergebnis = await doppelteAnmeldung.mitAnmeldeSperre(pool, ev.id, async (db) => {
+                if (ev.max_participants) {
+                    const cnt = await db.query(`SELECT notes FROM registrations
+                        WHERE event_id = $1 AND status IN ('approved', 'pending')`, [ev.id]);
+                    const frei = ev.max_participants - sumRegistrationPersons(cnt.rows);
+                    if (frei < companions.length) {
+                        return { fehler: { success: false, code: 'event_full', freeSpots: Math.max(0, frei),
+                            message: frei <= 0
+                                ? 'Das Event ist bereits voll. Bitte wende dich an den Organisator.'
+                                : `Es sind nur noch ${frei} freie ${frei === 1 ? 'Platz' : 'Plätze'} verfügbar. Bitte wende dich an den Organisator.` } };
+                    }
+                }
+                return { liste: await begleitpersonen.begleitungAnlegen(db, {
+                    eventId: ev.id, haupt: bestehend, hauptName: name, begleitung: companions }) };
+            });
+            if (ergebnis.fehler) return res.status(409).json(ergebnis.fehler);
+            const neu = ergebnis.liste.filter((b) => !b.schon);
+            const schon = ergebnis.liste.filter((b) => b.schon);
+            await begleitungMelden({ ev, hauptName: name, memberId, neu });
+            const teile = ['Du bist schon angemeldet.'];
+            if (neu.length) teile.push(`Neu dazu angemeldet: ${neu.map((b) => b.name).join(', ')}.`);
+            if (schon.length) teile.push(`Schon angemeldet waren: ${schon.map((b) => b.name).join(', ')}.`);
+            return res.json({
+                success: true,
+                bereits_angemeldet: neu.length === 0,
+                nachgemeldet: neu.map((b) => b.name),
+                registrationId: bestehend.id,
+                isMember,
+                message: teile.join(' ')
+            });
+        };
         if (type !== 'shift') {
             const bestehend = await doppelteAnmeldung.bestehendeTeilnahme(pool, {
                 eventId: ev.id, memberId, email, name
             });
+            if (bestehend && tokenMitglied && companions.length) return nachmelden(bestehend);
             if (bestehend) return schonAngemeldet(bestehend);
         }
 
@@ -3177,29 +3276,6 @@ app.post('/registrations/public', async (req, res) => {
         const voll = await kapazitaetPruefen(pool);
         if (voll) return res.status(409).json(voll);
 
-        // DEUTSCH: Begleitpersonen (Namen der weiteren Personen) — vom Formular
-        // mitgeschickt, sanitisiert (max 49 Namen, je max 100 Zeichen).
-        // DEUTSCH: Begleitpersonen — Objekte {name, email?, phone?}; blanke Strings
-        // (aeltere Frontend-Version) werden als {name} uebernommen.
-        const companions = Array.isArray(req.body.companions)
-            ? req.body.companions
-                .map((c) => {
-                    if (typeof c === 'string') {
-                        const n = c.trim().substring(0, 100);
-                        return n ? { name: n } : null;
-                    }
-                    const n = String(c?.name || '').trim().substring(0, 100);
-                    if (!n) return null;
-                    const o = { name: n };
-                    const em = String(c?.email || '').trim().substring(0, 200);
-                    const ph = String(c?.phone || '').trim().substring(0, 50);
-                    if (em) o.email = em;
-                    if (ph) o.phone = ph;
-                    return o;
-                })
-                .filter(Boolean)
-                .slice(0, 49)
-            : [];
 
         // Mehr als eine Person: jede weitere mit Namen - sie wird eine eigene
         // Anmeldung (src/begleitpersonen.js).
