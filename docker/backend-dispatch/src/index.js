@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const nachrichtLayout = require('./nachricht-layout');
 const { anlassPdf, mitAnlassPdf, seitenAnhaengen } = require('./anlass-pdf');
 const einladungLayout = require('./einladung-layout');
+const helferVersand = require('./helfer-versand');
 const briefKern = require('./brief-versand');
 const { briefErstellen, briefProtokollieren, absenderLaden, variablenEinsetzen, einladungInhalt, emailVorschau } = require('./nachricht-routen');
 
@@ -466,6 +467,56 @@ app.post('/email/bulk', authenticateAny, requireRole('vorstand', 'admin'), async
         res.json({ results, total: results.length, success, failed: results.length - success, skipped });
     } catch (error) {
         console.error('[EMAIL BULK] ERROR:', error.message, error.stack);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Versand an Helfer aus dem Helfer-Register (src/helfer-versand.js):
+// Einladung zum Helferanlass (layout 'einladung' + event_id) oder Anfrage
+// (layout 'standard'). Nur E-Mail; ohne Adresse -> ohne_email.
+app.post('/email/helfer', authenticateAny, requireRole('vorstand', 'admin'), async (req, res) => {
+    try {
+        const einladung = req.body.layout === 'einladung' && req.body.event_id;
+        const absender = await absenderLaden(pool);
+        const einladungsDaten = einladung ? await einladungLayout.einladungDaten(pool, req.body.event_id) : null;
+        if (einladung && !einladungsDaten) return res.status(404).json({ error: 'Anlass nicht gefunden' });
+        const internKopf = { Authorization: req.headers.authorization || '', 'x-api-key': process.env.API_KEY || '' };
+        const bodyHtml = typeof req.body.body_html === 'string' && req.body.body_html.trim() ? req.body.body_html : null;
+        const { mitEmail, ohneEmail } = helferVersand.aufteilen(await helferVersand.laden(pool, req.body.helfer_ids));
+        const anhaenge = mitAnlassPdf(req.body.attachments, await anlassPdf(pool, req.body.event_id));
+        const results = [];
+        for (const h of mitEmail) {
+            const empfaenger = helferVersand.alsEmpfaenger(h);
+            try {
+                await axios.post(`http://localhost:${PORT}/email/send`, {
+                    to: h.email,
+                    variables: { vorname: empfaenger.vorname, nachname: empfaenger.nachname, email: h.email },
+                    subject: req.body.subject,
+                    body: req.body.body,
+                    html: nachrichtLayout.emailHtml({
+                        betreff: req.body.subject,
+                        text: req.body.body,
+                        mitglied: empfaenger,
+                        absender,
+                        textHtml: bodyHtml,
+                        inhaltHtml: einladung
+                            ? await einladungInhalt(pool, req.body.event_id, req.body.body, empfaenger,
+                                async () => einladungsDaten, bodyHtml, req.body.text_vollstaendig === true, true)
+                            : null
+                    }),
+                    attachments: anhaenge,
+                    event_id: req.body.event_id || null
+                }, { headers: internKopf });
+                results.push({ helfer_id: h.id, success: true });
+            } catch (err) {
+                results.push({ helfer_id: h.id, success: false, error: err.message });
+            }
+        }
+        const success = results.filter((r) => r.success).length;
+        console.log('[EMAIL HELFER]', { total: results.length, success, ohne_email: ohneEmail.length });
+        res.json({ results, total: results.length, success, failed: results.length - success, ohne_email: ohneEmail });
+    } catch (error) {
+        console.error('[EMAIL HELFER] ERROR:', error.message);
         res.status(500).json({ error: error.message });
     }
 });
