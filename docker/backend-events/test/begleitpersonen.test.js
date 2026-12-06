@@ -175,6 +175,31 @@ test('Echter Server: Anmeldung mit Begleitung', { skip: !DB && 'TEST_DATABASE_UR
         assert.match(anHelen.body, /Reiner Berg hat dich für «Anlass 3»/);
     });
 
+    await t.test('Schon angemeldet: weitere Personen werden nachgemeldet (nur eingeloggt)', async () => {
+        const vorher = (await pool.query('SELECT count(*)::int n FROM registrations WHERE event_id = $1', [E(3)])).rows[0].n;
+        const a = await senden('/registrations/public', { ...basis, participants: 2,
+            companions: [{ name: 'Spaet Gast' }] }, reiner);
+        assert.equal(a.status, 200, JSON.stringify(a.json));
+        assert.equal(a.json.bereits_angemeldet, false);
+        assert.deepEqual(a.json.nachgemeldet, ['Spaet Gast']);
+        assert.match(a.json.message, /Neu dazu angemeldet: Spaet Gast/);
+        const nachher = (await pool.query('SELECT count(*)::int n FROM registrations WHERE event_id = $1', [E(3)])).rows[0].n;
+        assert.equal(nachher, vorher + 1);
+
+        // Helen ist schon da: kein zweiter Eintrag, Hinweis im Text
+        const b = await senden('/registrations/public', { ...basis, participants: 2,
+            companions: [{ name: 'Helen Berg' }] }, reiner);
+        assert.equal(b.json.bereits_angemeldet, true);
+        assert.match(b.json.message, /Schon angemeldet waren: Helen Berg/);
+
+        // ohne Token (nur Name + Adresse): wie bisher nichts anhaengen
+        const c = await senden('/registrations/public', { ...basis, participants: 2,
+            companions: [{ name: 'Fremd Gast' }] });
+        assert.equal(c.json.bereits_angemeldet, true);
+        const ende = (await pool.query('SELECT count(*)::int n FROM registrations WHERE event_id = $1', [E(3)])).rows[0].n;
+        assert.equal(ende, vorher + 1);
+    });
+
     await t.test('Organisator traegt ein: mit oder ohne Nachricht', async () => {
         const org = jwt.sign({ type: 'event-organizer', event_id: E(2) }, SECRET);
         const ohne = await senden('/events/my-event/registrations',
