@@ -7127,6 +7127,8 @@ app.listen(PORT, () => {
     helfer.helferSchema(pool)
         .then(() => console.log('Helfer-Register bereit'))
         .catch(e => console.error('helferSchema failed:', e.message));
+    // Helfer 2 Jahre nach dem letzten Einsatz loeschen (src/helfer.js).
+    if (process.env.NODE_ENV !== 'test') helfer.loeschenStarten(pool);
     ensureRegistrationConfirmationsSchema()
         .then(() => console.log('Registrierungs-Bestätigungs-Schema bereit'))
         .catch(e => console.error('ensureRegistrationConfirmationsSchema failed:', e.message));

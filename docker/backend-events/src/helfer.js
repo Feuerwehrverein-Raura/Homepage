@@ -7,12 +7,17 @@
 // 12 Monaten. Beispiel: Josua Sutter half an der Chilbi 2026, also ist er
 // zum Weihnachtshock 2026 eingeladen.
 //
+// Geloescht wird 2 Jahre nach dem letzten Einsatz (alteLoeschen, taeglich).
+//
 // Ins Register kommt man von Hand (Vorstand, Organisatoren) oder
 // automatisch, sobald eine Gast-Anmeldung mit Schicht bestaetigt ist. Wer
 // Mitglied ist (Name oder Adresse), kommt nicht hinein - Mitglieder sind
 // ohnehin eingeladen.
 
 const { nameNormal, mitgliedZumNamen } = require('./begleitpersonen');
+
+/** Helfer werden so lange nach ihrem letzten Einsatz geloescht. */
+const AUFBEWAHRUNG_JAHRE = 2;
 
 const SCHEMA_SQL = [
     `CREATE TABLE IF NOT EXISTS helfer (
@@ -143,4 +148,32 @@ async function eingeladene(db, eventId) {
     return r.rows;
 }
 
-module.exports = { SCHEMA_SQL, helferSchema, eingabe, alsMitglied, finden, ausAnmeldung, eingeladene };
+/**
+ * Datenschutz: Helfer 2 Jahre nach ihrem letzten Einsatz (Anlass mit
+ * bestaetigter Schicht) loeschen; ohne Einsatz 2 Jahre nach der Erfassung
+ * (Entscheid Stefan, 06.12.2026). Die Anmeldungen bleiben, nur ohne Verweis
+ * (ON DELETE SET NULL). Gibt die geloeschten Namen zurueck.
+ */
+async function alteLoeschen(db, { jahre = AUFBEWAHRUNG_JAHRE } = {}) {
+    const r = await db.query(`
+        DELETE FROM helfer h
+        WHERE COALESCE(
+                (SELECT MAX(e.start_date) FROM registrations r JOIN events e ON e.id = r.event_id
+                 WHERE r.helfer_id = h.id AND r.status = 'approved' AND COALESCE(cardinality(r.shift_ids), 0) > 0),
+                h.erstellt_am
+              ) < NOW() - make_interval(years => $1)
+        RETURNING h.name`, [jahre]);
+    return r.rows.map((x) => x.name);
+}
+
+/** Taeglich alte Helfer loeschen (erster Lauf nach 5 Minuten). */
+function loeschenStarten(pool, log = console) {
+    const lauf = () => alteLoeschen(pool)
+        .then((namen) => { if (namen.length) log.log(`Helfer-Register: ${namen.length} nach 2 Jahren geloescht`); })
+        .catch((e) => log.error('Helfer-Register: Loeschen fehlgeschlagen:', e.message));
+    setTimeout(lauf, 5 * 60 * 1000);
+    return setInterval(lauf, 24 * 60 * 60 * 1000);
+}
+
+module.exports = { SCHEMA_SQL, AUFBEWAHRUNG_JAHRE, helferSchema, eingabe, alsMitglied, finden, ausAnmeldung,
+    eingeladene, alteLoeschen, loeschenStarten };

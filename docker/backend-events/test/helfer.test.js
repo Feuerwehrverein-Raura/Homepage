@@ -84,6 +84,14 @@ test('Echte Datenbank: Uebernahme aus Gast-Schichten und Einladung zum naechsten
                 'Weihnachtshock: wer seit dem Sommerplausch geholfen hat');
             const sommer = (await h.eingeladene(pool, SOMMER)).map((x) => x.name);
             assert.deepEqual(sommer, ['Fritz Fasnacht'], 'Sommerplausch: ohne vorherigen Helferanlass 12 Monate');
+            // Loeschen nach 2 Jahren: "Alt Helfer" (Einsatz 2025) bleibt mit
+            // 2 Jahren, faellt mit 1 Jahr; ohne Einsatz zaehlt die Erfassung.
+            await pool.query(`INSERT INTO helfer (name, erstellt_am) VALUES ('Nie Eingesetzt', NOW() - INTERVAL '3 years')`);
+            assert.deepEqual(await h.alteLoeschen(pool), ['Nie Eingesetzt']);
+            assert.deepEqual(await h.alteLoeschen(pool, { jahre: 1 }), ['Alt Helfer']);
+            const reg = (await pool.query(`SELECT helfer_id FROM registrations WHERE guest_name = 'Alt Helfer'`)).rows[0];
+            assert.equal(reg.helfer_id, null, 'Anmeldung bleibt, nur ohne Verweis');
+
             // inaktiv -> nicht eingeladen
             await pool.query('UPDATE helfer SET aktiv = false WHERE id = $1', [ursula.id]);
             assert.deepEqual((await h.eingeladene(pool, HOCK)).map((x) => x.name), ['Josua Sutter']);
