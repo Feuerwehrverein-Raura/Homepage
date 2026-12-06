@@ -292,13 +292,34 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
       if (_schichtIds.contains(s.id)) s,
   ];
 
+  /// Mitglieder, die zur Suche passen (leer, solange das Verzeichnis laedt).
+  List<VerzeichnisMitglied> _treffer(List<VerzeichnisMitglied> alle) => [
+    for (final m in alle)
+      if (suchePasst(m.name, _suche)) m,
+  ];
+
+  /// Geladenes Verzeichnis, fuer "Eintragen" ohne Antippen.
+  List<VerzeichnisMitglied>? _geladen;
+
   Future<void> _speichern() async {
     // Doppeltipp im selben Frame: nur einmal eintragen (das Backend lehnt
     // dieselbe Person sonst mit 409 ab).
     if (_laeuft) return;
     if (!_alsGast && _mitglied == null) {
-      meldung(context, 'Bitte ein Mitglied auswählen.');
-      return;
+      // Name getippt, aber den Treffer nicht angetippt (Ursula Stadelmann,
+      // Weihnachtshock 2026): bei genau einem Treffer den nehmen.
+      final treffer = _suche.trim().isEmpty ? const <VerzeichnisMitglied>[] : _treffer(_geladen ?? const []);
+      if (treffer.length == 1) {
+        setState(() => _mitglied = treffer.single);
+      } else {
+        meldung(
+          context,
+          treffer.isEmpty
+              ? 'Bitte ein Mitglied suchen und in der Liste antippen.'
+              : 'Mehrere passen – bitte das richtige Mitglied in der Liste antippen.',
+        );
+        return;
+      }
     }
     if (!(_form.currentState?.validate() ?? false)) return;
     final nachricht = await benachrichtigenFragen(
@@ -346,11 +367,9 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
           child: Center(child: CircularProgressIndicator()),
         );
       }
-      final s = _suche.trim().toLowerCase();
-      final treffer = [
-        for (final m in v.data!)
-          if (s.isEmpty || m.name.toLowerCase().contains(s)) m,
-      ];
+      _geladen = v.data;
+      final s = _suche.trim();
+      final treffer = _treffer(v.data!);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -384,8 +403,20 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
                 subtitle: m.funktion == null ? null : Text(m.funktion!),
                 onTap: () => setState(() => _mitglied = m),
               ),
-            if (treffer.isEmpty)
-              const Padding(padding: EdgeInsets.all(8), child: Text('Niemand gefunden.')),
+            // Kein Mitglied: gleich als Gast weiter, mit dem gesuchten Namen.
+            // Vorher endete die Suche hier (Josua, Weihnachtshock 2026).
+            if (treffer.isEmpty) ...[
+              const Padding(padding: EdgeInsets.all(8), child: Text('Kein Mitglied gefunden.')),
+              FilledButton.tonalIcon(
+                key: const Key('als-gast-eintragen'),
+                onPressed: () => setState(() {
+                  _name = _suche.trim();
+                  _alsGast = true;
+                }),
+                icon: const Icon(Icons.person_add_alt),
+                label: Text('«${_suche.trim()}» als Gast eintragen'),
+              ),
+            ],
           ],
         ],
       );
@@ -491,6 +522,9 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
             // mehr als 1 ab).
             const SizedBox(height: 16),
             TextFormField(
+              // Eigener Schluessel: ohne Schichten steht hier beim Umschalten
+              // auf Gast die E-Mail und uebernaehme sonst diesen Text.
+              key: const Key('person-bemerkung'),
               // Wert mitgeben: weggescrollt baut die Liste das Feld neu.
               initialValue: _bemerkung,
               decoration: const InputDecoration(labelText: 'Bemerkung'),

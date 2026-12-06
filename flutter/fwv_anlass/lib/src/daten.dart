@@ -50,6 +50,25 @@ class NeuePerson {
   }
 }
 
+/// Passt [text] zur Suche [suche]? Jedes Wort der Suche muss vorkommen, in
+/// beliebiger Reihenfolge, ohne Gross/klein und Akzente: "stadelmann ursula"
+/// findet "Ursula Stadelmann", "rene" findet "René". Leere Suche passt immer.
+bool suchePasst(String text, String suche) {
+  String n(String s) => s
+      .toLowerCase()
+      .replaceAll(RegExp('[àáâã]'), 'a')
+      .replaceAll(RegExp('[èéêë]'), 'e')
+      .replaceAll(RegExp('[ìíîï]'), 'i')
+      .replaceAll(RegExp('[òóôõ]'), 'o')
+      .replaceAll(RegExp('[ùúû]'), 'u')
+      .replaceAll('ç', 'c')
+      .replaceAll('ä', 'a')
+      .replaceAll('ö', 'o')
+      .replaceAll('ü', 'u');
+  final t = n(text);
+  return n(suche).split(RegExp(r'[\s,]+')).where((w) => w.isNotEmpty).every(t.contains);
+}
+
 /// Eintrag aus `members/directory` bzw. `events/my-event/members`.
 class VerzeichnisMitglied {
   const VerzeichnisMitglied({
