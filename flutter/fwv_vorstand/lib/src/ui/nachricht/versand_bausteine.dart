@@ -74,10 +74,13 @@ class Hinweis extends StatelessWidget {
 
 /// "12 gewählt · 9 per E-Mail · 3 per Brief (ca. CHF 3.00) · 1 nicht erreichbar"
 class VersandZahlen extends StatelessWidget {
-  const VersandZahlen({super.key, required this.gewaehlt, required this.plan});
+  const VersandZahlen({super.key, required this.gewaehlt, required this.plan, this.helfer = 0});
 
   final int gewaehlt;
   final Versandplan plan;
+
+  /// Helfer mit E-Mail, die dazu kommen (0: keine).
+  final int helfer;
 
   @override
   Widget build(BuildContext context) {
@@ -97,6 +100,8 @@ class VersandZahlen extends StatelessWidget {
             '${plan.post.isEmpty ? '' : ' · ca. ${franken(plan.kosten)}'}',
             art: plan.post.isEmpty ? HinweisArt.neutral : HinweisArt.warnung,
           ),
+        if (helfer > 0)
+          HinweisChip('$helfer Helfer per E-Mail', art: HinweisArt.gut),
         if (plan.ohne.isNotEmpty)
           HinweisChip('${plan.ohne.length} nicht erreichbar', art: HinweisArt.schlecht),
       ],
@@ -115,13 +120,17 @@ class VersandErgebnisKarte extends StatelessWidget {
   Widget build(BuildContext context) {
     final e = ergebnis;
     final gut = e.fehler.isEmpty && !e.abgebrochen;
+    final nichts = e.emails == 0 && e.briefe == 0 && e.helferEmails == 0;
     final (hinten, vorne) = hinweisFarben(context, gut ? HinweisArt.gut : HinweisArt.warnung);
     final zeilen = [
       if (e.emails > 0) '${anzahl(e.emails, 'E-Mail', 'E-Mails')} gesendet',
+      if (e.helferEmails > 0) '${anzahl(e.helferEmails, 'E-Mail', 'E-Mails')} an Helfer gesendet',
+      if (e.helferOhneEmail.isNotEmpty)
+        'Ohne E-Mail, bitte telefonisch einladen: ${e.helferOhneEmail.join(', ')}',
       if (e.emailsUebersprungen > 0) '${e.emailsUebersprungen} ohne E-Mail übersprungen',
       if (e.briefe > 0)
         '${anzahl(e.briefe, 'Brief', 'Briefe')} an Pingen${e.staging ? ' (Staging, Test)' : ''}',
-      if (e.emails == 0 && e.briefe == 0) 'Nichts gesendet.',
+      if (nichts) 'Nichts gesendet.',
       if (e.abgebrochen) 'Abgebrochen: keine Verbindung. Der Rest ging NICHT raus.',
     ];
     return Card(
