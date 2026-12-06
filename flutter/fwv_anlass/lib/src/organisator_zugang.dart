@@ -307,6 +307,36 @@ class OrganisatorZugang extends AnlassVerwaltungZugang {
       api.datei('events/${_e(anlassId)}/pdf/arbeitsplan');
 
   // -------------------------------------------------------------------
+  // Helfer-Register: `GET/POST helfer`, `PUT/DELETE helfer/:id`. Der Server
+  // laesst Vorstand, Organisatoren und den Login externer Organisatoren zu;
+  // Entfernen nur Vorstand (die Oberflaeche bietet es dort an).
+
+  @override
+  Future<List<Helfer>> helferListe({bool alle = false}) async => jsonListe(
+    await api.get('helfer', abfrage: alle ? const {'alle': 'true'} : null),
+    Helfer.ausJson,
+  );
+
+  @override
+  Future<Helfer> helferAnlegen(HelferEntwurf neu) async => Helfer.ausJson(
+    _objekt(await api.post('helfer', daten: neu.alsNeuJson())),
+  );
+
+  @override
+  Future<bool> helferAendern(Helfer alt, HelferEntwurf neu) async {
+    final body = neu.aenderungen(HelferEntwurf.aus(alt));
+    if (body.isEmpty) return false;
+    await api.put('helfer/${_e(alt.id)}', daten: body);
+    return true;
+  }
+
+  @override
+  Future<void> helferEntfernen(String helferId) => api.delete('helfer/${_e(helferId)}');
+
+  static Map<String, dynamic> _objekt(Object? antwort) =>
+      antwort is Map ? Map<String, dynamic>.from(antwort) : const <String, dynamic>{};
+
+  // -------------------------------------------------------------------
   // TWINT-QR fuer die Kasse: `PUT/DELETE events/:id/twint-qr` (Vorstand und
   // Organisatoren), der externe Login `events/my-event/twint-qr`. Das Bild
   // selbst ist oeffentlich (`GET events/:id/twint-qr`).

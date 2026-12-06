@@ -202,6 +202,24 @@ abstract class AnlassVerwaltungZugang {
   Future<void> pdfAushangEntfernen(String anlassId) async => throw const NichtErlaubt();
 
   // -------------------------------------------------------------------
+  // Helfer-Register (Nichtmitglieder, die in einer Schicht geholfen haben).
+  // Standard: [NichtErlaubt]. Lesen und Pflegen duerfen Vorstand und
+  // Organisatoren, Entfernen nur der Vorstand ([kannAnlegen]).
+
+  /// Alle aktiven Helfer; mit [alle] auch die inaktiven.
+  Future<List<Helfer>> helferListe({bool alle = false}) async => throw const NichtErlaubt();
+
+  /// Neuen Helfer anlegen. Das Backend meldet mit 409, wenn die Person
+  /// Mitglied ist oder schon im Register steht (Text in `ApiFehler.meldung`).
+  Future<Helfer> helferAnlegen(HelferEntwurf neu) async => throw const NichtErlaubt();
+
+  /// Schickt nur Geaendertes; gibt false zurueck, wenn es nichts zu senden gab.
+  Future<bool> helferAendern(Helfer alt, HelferEntwurf neu) async => throw const NichtErlaubt();
+
+  /// Aus dem Register entfernen (nur Vorstand).
+  Future<void> helferEntfernen(String helferId) async => throw const NichtErlaubt();
+
+  // -------------------------------------------------------------------
   // TWINT-QR fuer die Kasse (Vorstand und Organisatoren). Die Kasse zeigt
   // bei TWINT den QR des laufenden Anlasses; ohne eigenen gilt der
   // Vereins-QR. Wird sofort gespeichert, nicht erst mit dem Formular.

@@ -277,9 +277,16 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
   final _form = GlobalKey<FormState>();
   late final Future<List<VerzeichnisMitglied>> _verzeichnis = widget.verwaltung.zugang
       .mitgliederVerzeichnis();
+  // Helfer-Register: darf der Zugang es nicht lesen (403) oder fehlt das
+  // Netz, gibt es still keine Helfer - Mitglieder und Gaeste gehen trotzdem.
+  late final Future<List<Helfer>> _helferFuture = widget.verwaltung.zugang
+      .helferListe()
+      .catchError((Object _) => const <Helfer>[]);
+  List<Helfer> _helferGeladen = const [];
   bool _alsGast = false;
   String _suche = '';
   VerzeichnisMitglied? _mitglied;
+  Helfer? _helfer;
   String _name = '';
   String _email = '';
   String _telefon = '';
@@ -298,25 +305,53 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
       if (suchePasst(m.name, _suche)) m,
   ];
 
+  /// Helfer aus dem Register, die zur Suche passen.
+  List<Helfer> _helferTreffer() => [
+    for (final h in _helferGeladen)
+      if (suchePasst(h.name, _suche)) h,
+  ];
+
   /// Geladenes Verzeichnis, fuer "Eintragen" ohne Antippen.
   List<VerzeichnisMitglied>? _geladen;
+
+  @override
+  void initState() {
+    super.initState();
+    _helferFuture.then((l) {
+      if (mounted) setState(() => _helferGeladen = l);
+    });
+  }
+
+  bool get _hatPerson => _mitglied != null || _helfer != null;
+
+  String get _personName => _alsGast ? _name.trim() : (_mitglied?.name ?? _helfer!.name);
 
   Future<void> _speichern() async {
     // Doppeltipp im selben Frame: nur einmal eintragen (das Backend lehnt
     // dieselbe Person sonst mit 409 ab).
     if (_laeuft) return;
-    if (!_alsGast && _mitglied == null) {
+    if (!_alsGast && !_hatPerson) {
       // Name getippt, aber den Treffer nicht angetippt (Ursula Stadelmann,
-      // Weihnachtshock 2026): bei genau einem Treffer den nehmen.
-      final treffer = _suche.trim().isEmpty ? const <VerzeichnisMitglied>[] : _treffer(_geladen ?? const []);
-      if (treffer.length == 1) {
-        setState(() => _mitglied = treffer.single);
+      // Weihnachtshock 2026): bei genau einem Treffer den nehmen - ueber
+      // Mitglieder und Helfer zusammen.
+      final mitglieder = _suche.trim().isEmpty
+          ? const <VerzeichnisMitglied>[]
+          : _treffer(_geladen ?? const []);
+      final helfer = _suche.trim().isEmpty ? const <Helfer>[] : _helferTreffer();
+      if (mitglieder.length + helfer.length == 1) {
+        setState(() {
+          if (mitglieder.isNotEmpty) {
+            _mitglied = mitglieder.single;
+          } else {
+            _helfer = helfer.single;
+          }
+        });
       } else {
         meldung(
           context,
-          treffer.isEmpty
+          mitglieder.length + helfer.length == 0
               ? 'Bitte ein Mitglied suchen und in der Liste antippen.'
-              : 'Mehrere passen – bitte das richtige Mitglied in der Liste antippen.',
+              : 'Mehrere passen – bitte die richtige Person in der Liste antippen.',
         );
         return;
       }
@@ -325,7 +360,7 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
     final nachricht = await benachrichtigenFragen(
       context,
       titel: 'Person eintragen?',
-      text: '${_alsGast ? _name.trim() : _mitglied!.name} wird eingetragen.',
+      text: '$_personName wird eingetragen.',
       ohne: 'Eintragen ohne Nachricht',
       mit: 'Eintragen und benachrichtigen',
     );
@@ -335,7 +370,8 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
       final warnung = await widget.verwaltung.zugang.personHinzufuegen(
         widget.anlass.id,
         NeuePerson(
-          mitgliedId: _alsGast ? null : _mitglied!.id,
+          mitgliedId: _alsGast ? null : _mitglied?.id,
+          helferId: _alsGast ? null : _helfer?.id,
           name: _alsGast ? _name : null,
           email: _alsGast ? _email : null,
           telefon: _alsGast ? _telefon : null,
@@ -347,7 +383,7 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
         benachrichtigen: nachricht,
       );
       if (!mounted) return;
-      final wer = _alsGast ? _name.trim() : _mitglied!.name;
+      final wer = _personName;
       meldung(context, warnung == null ? '$wer eingetragen' : '$wer eingetragen. $warnung');
       Navigator.of(context).pop(true);
     } on Object catch (e) {
@@ -370,17 +406,24 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
       _geladen = v.data;
       final s = _suche.trim();
       final treffer = _treffer(v.data!);
+      final helferTreffer = _helferTreffer();
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_mitglied != null)
+          if (_hatPerson)
             Card(
               child: ListTile(
+                key: const Key('person-gewaehlt'),
                 leading: const Icon(Icons.check_circle),
-                title: Text(_mitglied!.name),
-                subtitle: _mitglied!.funktion == null ? null : Text(_mitglied!.funktion!),
+                title: Text(_mitglied?.name ?? _helfer!.name),
+                subtitle: _helfer != null
+                    ? const Text('Helfer')
+                    : (_mitglied!.funktion == null ? null : Text(_mitglied!.funktion!)),
                 trailing: IconButton(
-                  onPressed: () => setState(() => _mitglied = null),
+                  onPressed: () => setState(() {
+                    _mitglied = null;
+                    _helfer = null;
+                  }),
                   icon: const Icon(Icons.close),
                   tooltip: 'Andere Person',
                 ),
@@ -390,7 +433,7 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
             TextField(
               key: const Key('mitglied-suche'),
               decoration: const InputDecoration(
-                labelText: 'Mitglied suchen',
+                labelText: 'Mitglied oder Helfer suchen',
                 prefixIcon: Icon(Icons.search),
               ),
               onChanged: (t) => setState(() => _suche = t),
@@ -403,9 +446,18 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
                 subtitle: m.funktion == null ? null : Text(m.funktion!),
                 onTap: () => setState(() => _mitglied = m),
               ),
+            // Helfer aus dem Register (Nichtmitglieder): als solche gekennzeichnet.
+            for (final h in helferTreffer.take(s.isEmpty ? 15 : 40))
+              ListTile(
+                key: Key('helfer-treffer-${h.id}'),
+                leading: const Icon(Icons.handshake_outlined),
+                title: Text(h.name),
+                subtitle: const Text('Helfer'),
+                onTap: () => setState(() => _helfer = h),
+              ),
             // Kein Mitglied: gleich als Gast weiter, mit dem gesuchten Namen.
             // Vorher endete die Suche hier (Josua, Weihnachtshock 2026).
-            if (treffer.isEmpty) ...[
+            if (treffer.isEmpty && helferTreffer.isEmpty) ...[
               const Padding(padding: EdgeInsets.all(8), child: Text('Kein Mitglied gefunden.')),
               FilledButton.tonalIcon(
                 key: const Key('als-gast-eintragen'),
