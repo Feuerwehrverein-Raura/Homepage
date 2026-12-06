@@ -323,7 +323,7 @@ void main() {
       expect(find.text('Das Dorffest'), findsOneWidget);
       expect(find.text('gratis'), findsOneWidget);
       expect(find.text('Hans Helfer'), findsOneWidget);
-      expect(find.text('Donnerstag, 15. Oktober 2026, 23:59 Uhr'), findsOneWidget);
+      expect(find.text('Donnerstag, 15. Oktober 2026'), findsOneWidget);
       expect(find.byKey(const Key('anlass-anmelden')), findsOneWidget);
       expect(find.text('Helfen'), findsOneWidget);
       expect(find.text('Arbeitsplan ansehen'), findsOneWidget);
