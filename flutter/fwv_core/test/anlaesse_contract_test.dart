@@ -75,7 +75,7 @@ void main() {
       expect(anm.grund, isNull);
       expect(anm.art, AnmeldeArt.schicht);
       expect(anm.pflicht, isTrue);
-      expect(anm.anmeldeschlussText, 'Donnerstag, 15. Oktober 2026, 23:59 Uhr');
+      expect(anm.anmeldeschlussText, 'Donnerstag, 15. Oktober 2026');
       expect(anm.plaetzeText, isNull);
 
       expect(a.schichten.map((s) => s.app.bereichText), ['Aufbau', 'Bar', 'Küche']);

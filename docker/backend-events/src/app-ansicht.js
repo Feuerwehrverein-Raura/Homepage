@@ -123,6 +123,14 @@ function zeitpunktText(wert) {
     return z.zeit ? `${datumLang(z.datum)}, ${z.zeit} Uhr` : datumLang(z.datum);
 }
 
+// Anmeldeschluss: um 23:59 (Standard) oder ohne Uhrzeit nur der Tag -
+// "bis Sonntag, 6. Dezember 2026"; eine andere Uhrzeit wird genannt.
+function anmeldeschlussText(wert) {
+    const z = zerlege(wert);
+    if (!z) return null;
+    return z.zeit && z.zeit !== '23:59' ? `${datumLang(z.datum)}, ${z.zeit} Uhr` : datumLang(z.datum);
+}
+
 function anmeldungPflicht(event) {
     return event.registration_required === true || ANMELDEPFLICHTIGE_KATEGORIEN.includes(event.category);
 }
@@ -161,7 +169,8 @@ function sperrgrund(event, zeit) {
     if (event.status === 'completed' || !istAktuell(event, zeit)) return 'Anlass ist vorbei';
     const frist = zerlege(event.registration_deadline);
     if (frist) {
-        const schluss = `${frist.datum} ${frist.zeit || '00:00'}`;
+        // Ohne Uhrzeit bis Ende des Tages (src/anmeldeschluss.js).
+        const schluss = `${frist.datum} ${frist.zeit || '23:59'}`;
         if (schluss < zuerich(zeit).zeitpunkt.slice(0, 16)) return 'Anmeldeschluss vorbei';
     }
     return null;
@@ -228,7 +237,7 @@ function anlassAnsicht(event, { belegtePersonen = 0, kannBearbeiten = false, zei
                 grund,
                 art,
                 pflicht,
-                anmeldeschluss_text: zeitpunktText(event.registration_deadline),
+                anmeldeschluss_text: anmeldeschlussText(event.registration_deadline),
                 plaetze_frei: plaetzeFrei,
                 plaetze_text: plaetzeFrei === null ? null : plaetzeText(plaetzeFrei)
             },

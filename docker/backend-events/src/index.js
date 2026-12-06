@@ -23,6 +23,7 @@ const { STANDARD_ORGANISATOR, ohneOrganisator, istStandardOrganisator } = requir
 const mitorganisatoren = require('./mitorganisatoren');
 const { schichtenPruefen } = require('./schicht-eintrag');
 const doppelteAnmeldung = require('./doppelte-anmeldung');
+const anmeldeschluss = require('./anmeldeschluss');
 const begleitpersonen = require('./begleitpersonen');
 const { pushZielDaten, mitZiel } = require('./push-ziel');
 const { listenLimit } = require('./liste-limit');
@@ -1572,6 +1573,8 @@ app.get('/events/:id', async (req, res, next) => {
 // DEUTSCH: Neues Event erstellen (nur Vorstand/Admin). Generiert optional Event-Zugang fuer Organisatoren
 app.post('/events', authenticateAny, requireRole('vorstand', 'admin'), async (req, res) => {
     try {
+        // Ohne Uhrzeit gilt der Anmeldeschluss bis 23:59 (src/anmeldeschluss.js).
+        anmeldeschluss.imBody(req.body);
         let {
             slug, title, subtitle, description, start_date, end_date,
             location, category, registration_required,
@@ -1725,6 +1728,8 @@ app.post('/events', authenticateAny, requireRole('vorstand', 'admin'), async (re
 // DEUTSCH: Event aktualisieren (nur Vorstand/Admin). Kann auch Event-Zugang nachträglich erstellen
 app.put('/events/:id', authenticateAny, requireRole('vorstand', 'admin'), async (req, res) => {
     try {
+        // Ohne Uhrzeit gilt der Anmeldeschluss bis 23:59 (src/anmeldeschluss.js).
+        anmeldeschluss.imBody(req.body);
         const { id } = req.params;
         const { create_access, ...updates } = req.body;
 
@@ -4189,6 +4194,8 @@ app.post('/events/:id/registrations-as-organizer', authenticateAny, async (req, 
 // Organisator: Event-Grunddaten bearbeiten (eingeschraenkte Feldliste).
 app.put('/events/:id/as-organizer', authenticateAny, async (req, res) => {
     try {
+        // Ohne Uhrzeit gilt der Anmeldeschluss bis 23:59 (src/anmeldeschluss.js).
+        anmeldeschluss.imBody(req.body);
         const { id } = req.params;
         const event = await ensureOrganizerAccess(req, res, id);
         if (!event) return; // 403/404 bereits gesendet
