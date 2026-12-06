@@ -93,6 +93,51 @@ class _FalscherZugang extends AnlassVerwaltungZugang {
     nachrichten['personHinzufuegen'] = benachrichtigen;
     return _merken('personHinzufuegen', [a, p.alsJson()], warnung);
   }
+
+  /// Helfer-Register; [helferGesperrt]: der Server sagt 403.
+  bool helferGesperrt = false;
+  final helferRegister = <Helfer>[
+    Helfer(
+      id: 'h1',
+      name: 'Heidi Helferin',
+      email: 'heidi@example.ch',
+      telefon: '079 111 22 33',
+      einsaetze: 3,
+      zuletzt: DateTime(2026, 11, 28),
+    ),
+    const Helfer(id: 'h2', name: 'Peter Gast', einsaetze: 1),
+  ];
+
+  /// Wirft beim naechsten Anlegen/Aendern diesen Fehler (z.B. 409).
+  ApiFehler? helferFehler;
+
+  @override
+  Future<List<Helfer>> helferListe({bool alle = false}) {
+    if (helferGesperrt) throw const ApiFehler('Keine Berechtigung', status: 403);
+    return _merken('helferListe', [alle], List.of(helferRegister));
+  }
+
+  @override
+  Future<Helfer> helferAnlegen(HelferEntwurf neu) async {
+    if (helferFehler != null) throw helferFehler!;
+    final h = Helfer(id: 'h${helferRegister.length + 1}', name: neu.name.trim());
+    helferRegister.add(h);
+    return _merken('helferAnlegen', [neu.alsNeuJson()], h);
+  }
+
+  @override
+  Future<bool> helferAendern(Helfer alt, HelferEntwurf neu) {
+    if (helferFehler != null) throw helferFehler!;
+    final body = neu.aenderungen(HelferEntwurf.aus(alt));
+    return _merken('helferAendern', [alt.id, body], body.isNotEmpty);
+  }
+
+  @override
+  Future<void> helferEntfernen(String id) {
+    helferRegister.removeWhere((h) => h.id == id);
+    return _merken('helferEntfernen', [id], null);
+  }
+
   @override
   Future<List<VerzeichnisMitglied>> mitgliederVerzeichnis() => _merken('verzeichnis', [], const [
     VerzeichnisMitglied(id: 'm1', name: 'Erika Muster'),
@@ -816,6 +861,207 @@ void main() {
     expect(suchePasst('René Käslin', 'rene kaslin'), isTrue);
     expect(suchePasst('Ursula Stadelmann', 'stadelman ursel'), isFalse);
     expect(suchePasst('Ursula Stadelmann', '  '), isTrue);
+  });
+
+  testWidgets('Person eintragen: Helfer aus dem Register, als Helfer gekennzeichnet', (
+    tester,
+  ) async {
+    await anlass(tester, _chilbi);
+    await tippen(tester, find.text('Person'));
+    await tester.enterText(find.byKey(const Key('mitglied-suche')), 'heidi');
+    await tester.pumpAndSettle();
+    expect(find.text('Heidi Helferin'), findsOneWidget);
+    expect(find.text('Helfer'), findsOneWidget, reason: 'gekennzeichnet');
+    expect(find.text('Erika Muster'), findsNothing);
+    await tippen(tester, find.byKey(const Key('helfer-treffer-h1')));
+    expect(find.byKey(const Key('person-gewaehlt')), findsOneWidget);
+    await tippen(tester, find.byKey(const Key('person-eintragen')));
+    await mitNachricht(tester);
+    // helfer_id statt member_id/guest_*: der Server nimmt die Daten aus dem Register.
+    expect((zugang.letzter('personHinzufuegen') as List).last, {
+      'helfer_id': 'h1',
+      'participants': 1,
+    });
+    expect(find.text('Heidi Helferin eingetragen'), findsOneWidget);
+  });
+
+  testWidgets('Person eintragen: Mitglieder und Helfer zusammen, Auswahl wechseln', (tester) async {
+    await anlass(tester, _chilbi);
+    await tippen(tester, find.text('Person'));
+    await tester.enterText(find.byKey(const Key('mitglied-suche')), 'helfer');
+    await tester.pumpAndSettle();
+    expect(find.text('Hans Helfer'), findsOneWidget);
+    expect(find.text('Heidi Helferin'), findsOneWidget);
+    // Mehrere Treffer: nicht raten.
+    await tippen(tester, find.byKey(const Key('person-eintragen')));
+    expect(find.text('Mehrere passen – bitte die richtige Person in der Liste antippen.'), findsOneWidget);
+    expect(zugang.gab('personHinzufuegen'), isFalse);
+    await tippen(tester, find.byKey(const Key('helfer-treffer-h1')));
+    await tippen(tester, find.byTooltip('Andere Person'));
+    await tippen(tester, find.text('Hans Helfer'));
+    await tippen(tester, find.byKey(const Key('person-eintragen')));
+    await mitNachricht(tester);
+    expect((zugang.letzter('personHinzufuegen') as List).last, {
+      'member_id': 'm2',
+      'participants': 1,
+    });
+  });
+
+  testWidgets('Person eintragen: einziger Treffer ist ein Helfer - Eintragen ohne Antippen', (
+    tester,
+  ) async {
+    await anlass(tester, _chilbi);
+    await tippen(tester, find.text('Person'));
+    await tester.enterText(find.byKey(const Key('mitglied-suche')), 'peter gast');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('als-gast-eintragen')), findsNothing);
+    await tippen(tester, find.byKey(const Key('person-eintragen')));
+    await mitNachricht(tester);
+    expect((zugang.letzter('personHinzufuegen') as List).last, {
+      'helfer_id': 'h2',
+      'participants': 1,
+    });
+  });
+
+  testWidgets('Person eintragen: Register gesperrt (403) - still keine Helfer', (tester) async {
+    zugang.helferGesperrt = true;
+    await anlass(tester, _chilbi);
+    await tippen(tester, find.text('Person'));
+    await tester.enterText(find.byKey(const Key('mitglied-suche')), 'heidi');
+    await tester.pumpAndSettle();
+    expect(find.text('Heidi Helferin'), findsNothing);
+    expect(find.byKey(const Key('als-gast-eintragen')), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('mitglied-suche')), 'hans');
+    await tester.pumpAndSettle();
+    expect(find.text('Hans Helfer'), findsOneWidget);
+  });
+
+  testWidgets('Helfer-Register: Liste mit Einsaetzen, Suche', (tester) async {
+    await zeigen(tester, HelferRegisterScreen(verwaltung: verwaltung()));
+    expect(find.text('Heidi Helferin'), findsOneWidget);
+    expect(find.textContaining('3 Einsätze · zuletzt 11.2026'), findsOneWidget);
+    expect(find.textContaining('heidi@example.ch · 079 111 22 33'), findsOneWidget);
+    expect(find.textContaining('1 Einsatz'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('helfer-suche')), 'peter');
+    await tester.pumpAndSettle();
+    expect(find.text('Heidi Helferin'), findsNothing);
+    expect(find.text('Peter Gast'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('helfer-suche')), 'xyz');
+    await tester.pumpAndSettle();
+    expect(find.text('Kein Helfer gefunden.'), findsOneWidget);
+  });
+
+  testWidgets('Helfer-Register: hinzufuegen mit Pflichtname und E-Mail-Pruefung', (tester) async {
+    await zeigen(tester, HelferRegisterScreen(verwaltung: verwaltung()));
+    await tippen(tester, find.byKey(const Key('helfer-neu')));
+    await tippen(tester, find.byKey(const Key('helfer-speichern')));
+    expect(find.text('Bitte einen Namen angeben.'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('helfer-name')), ' Maria Neu ');
+    await tester.enterText(find.byKey(const Key('helfer-email')), 'kaputt');
+    await tippen(tester, find.byKey(const Key('helfer-speichern')));
+    expect(find.text('Bitte eine gültige E-Mail-Adresse angeben.'), findsOneWidget);
+    expect(zugang.gab('helferAnlegen'), isFalse);
+    await tester.enterText(find.byKey(const Key('helfer-email')), 'maria@example.ch');
+    await tester.enterText(find.byKey(const Key('helfer-telefon')), '079 999 99 99');
+    await tippen(tester, find.byKey(const Key('helfer-speichern')));
+    expect((zugang.letzter('helferAnlegen') as List).single, {
+      'name': 'Maria Neu',
+      'email': 'maria@example.ch',
+      'telefon': '079 999 99 99',
+    });
+    expect(find.text('Maria Neu ins Register aufgenommen'), findsOneWidget);
+    expect(find.text('Maria Neu'), findsOneWidget, reason: 'zurueck in der Liste, neu geladen');
+  });
+
+  testWidgets('Helfer-Register: 409 (schon im Register) zeigt den Text des Servers', (tester) async {
+    zugang.helferFehler = const ApiFehler('Heidi Helferin ist schon im Register.', status: 409);
+    await zeigen(tester, HelferRegisterScreen(verwaltung: verwaltung()));
+    await tippen(tester, find.byKey(const Key('helfer-neu')));
+    await tester.enterText(find.byKey(const Key('helfer-name')), 'Heidi Helferin');
+    await tippen(tester, find.byKey(const Key('helfer-speichern')));
+    expect(find.text('Heidi Helferin ist schon im Register.'), findsOneWidget);
+    expect(find.byKey(const Key('helfer-name')), findsOneWidget, reason: 'Formular bleibt offen');
+  });
+
+  testWidgets('Helfer-Register: aendern schickt nur Geaendertes; Organisator kann nicht entfernen', (
+    tester,
+  ) async {
+    await zeigen(tester, HelferRegisterScreen(verwaltung: verwaltung()));
+    await tippen(tester, find.byKey(const Key('helfer-h1')));
+    expect(find.byKey(const Key('helfer-entfernen')), findsNothing);
+    await tippen(tester, find.byKey(const Key('helfer-speichern')));
+    expect(zugang.letzter('helferAendern'), ['h1', <String, Object?>{}]);
+    expect(find.text('Gespeichert'), findsNothing, reason: 'nichts geaendert');
+    await tippen(tester, find.byKey(const Key('helfer-h1')));
+    await tester.enterText(find.byKey(const Key('helfer-telefon')), '');
+    await tester.enterText(find.byKey(const Key('helfer-notiz')), 'Hilft gern an der Bar');
+    await tippen(tester, find.byKey(const Key('helfer-speichern')));
+    expect(zugang.letzter('helferAendern'), [
+      'h1',
+      {'telefon': null, 'notiz': 'Hilft gern an der Bar'},
+    ]);
+    expect(find.text('Gespeichert'), findsOneWidget);
+  });
+
+  testWidgets('Helfer-Register: Vorstand entfernt nach Rueckfrage', (tester) async {
+    final v = _FalscherVorstand(_vertrag());
+    await zeigen(tester, HelferRegisterScreen(verwaltung: verwaltung(v)));
+    await tippen(tester, find.byKey(const Key('helfer-h2')));
+    await tippen(tester, find.byKey(const Key('helfer-entfernen')));
+    expect(find.text('Aus Register entfernen?'), findsOneWidget);
+    await tippen(tester, find.widgetWithText(TextButton, 'Abbrechen'));
+    expect(v.gab('helferEntfernen'), isFalse);
+    await tippen(tester, find.byKey(const Key('helfer-entfernen')));
+    await tippen(tester, find.widgetWithText(FilledButton, 'Entfernen'));
+    expect(v.letzter('helferEntfernen'), ['h2']);
+    expect(find.text('Peter Gast'), findsNothing);
+  });
+
+  testWidgets('Uebersicht: Helfer-Register in der Titelleiste, eingebettet als Knopf', (
+    tester,
+  ) async {
+    await zeigen(tester, VerwaltungsUebersichtScreen(verwaltung: verwaltung()));
+    await tippen(tester, find.byKey(const Key('helfer-register')));
+    expect(find.text('Helfer-Register'), findsOneWidget);
+    expect(find.text('Heidi Helferin'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await zeigen(tester, VerwaltungsUebersichtScreen(verwaltung: verwaltung(), eingebettet: true));
+    expect(find.byType(AppBar), findsNothing);
+    await tippen(tester, find.byKey(const Key('helfer-register')));
+    expect(find.text('Heidi Helferin'), findsOneWidget);
+  });
+
+  testWidgets('Anlass bearbeiten: «Helferanlass» nur fuer den Vorstand, schickt helfer_einladen', (
+    tester,
+  ) async {
+    await anlass(tester, _chilbi);
+    await tippen(tester, find.byTooltip('Anlass bearbeiten'));
+    expect(find.byKey(const Key('anlass-helfer-einladen')), findsNothing, reason: 'Organisator');
+
+    final v = _FalscherVorstand(_vertrag());
+    await tester.pumpWidget(const SizedBox());
+    await zeigen(tester, VerwaltungsAnlassScreen(verwaltung: verwaltung(v), anlassId: _chilbi));
+    await tippen(tester, find.byTooltip('Anlass bearbeiten'));
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('anlass-helfer-einladen')),
+      200,
+      scrollable: find.byType(Scrollable).hitTestable().first,
+    );
+    expect(find.text('Helferanlass – Helfer einladen'), findsOneWidget);
+    expect(
+      find.text(
+        'Wer seit dem letzten Helferanlass in einer Schicht geholfen hat, ist eingeladen.',
+      ),
+      findsOneWidget,
+    );
+    expect(tester.widget<SwitchListTile>(find.byKey(const Key('anlass-helfer-einladen'))).value, isFalse);
+    await tippen(tester, find.byKey(const Key('anlass-helfer-einladen')));
+    await tippen(tester, find.byKey(const Key('anlass-speichern')));
+    expect(v.letzter('anlassAendern'), [
+      _chilbi,
+      {'helfer_einladen': true},
+    ]);
   });
 
   testWidgets('Mitglied aus dem Verzeichnis eintragen', (tester) async {

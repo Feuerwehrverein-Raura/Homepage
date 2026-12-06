@@ -279,10 +279,16 @@ class _PersonHinzufuegenScreenState extends State<PersonHinzufuegenScreen> {
       .mitgliederVerzeichnis();
   // Helfer-Register: darf der Zugang es nicht lesen (403) oder fehlt das
   // Netz, gibt es still keine Helfer - Mitglieder und Gaeste gehen trotzdem.
-  late final Future<List<Helfer>> _helferFuture = widget.verwaltung.zugang
-      .helferListe()
-      .catchError((Object _) => const <Helfer>[]);
+  late final Future<List<Helfer>> _helferFuture = _helferLaden();
   List<Helfer> _helferGeladen = const [];
+
+  Future<List<Helfer>> _helferLaden() async {
+    try {
+      return await widget.verwaltung.zugang.helferListe();
+    } on Object {
+      return const [];
+    }
+  }
   bool _alsGast = false;
   String _suche = '';
   VerzeichnisMitglied? _mitglied;
