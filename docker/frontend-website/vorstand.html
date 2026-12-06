@@ -2222,6 +2222,19 @@
                                     </span>
                                 </span>
                             </label>
+                            <!-- Helferanlass (Helfer-Register, api-events src/helfer.js):
+                                 wer seit dem letzten Helferanlass in einer Schicht
+                                 geholfen hat, ist eingeladen (Versand in der App). -->
+                            <label class="flex items-start gap-2 mt-2 cursor-pointer">
+                                <input type="checkbox" id="event-helfer-einladen" class="mt-0.5 w-4 h-4 text-fire-500 border-gray-300 rounded focus:ring-fire-500">
+                                <span class="text-sm text-gray-700">
+                                    <span class="font-medium">Helferanlass – Helfer einladen</span>
+                                    <span class="block text-xs text-gray-500">
+                                        Wer seit dem letzten Helferanlass in einer Schicht geholfen hat,
+                                        ist eingeladen (z.B. Weihnachtshock, Sommerplausch).
+                                    </span>
+                                </span>
+                            </label>
                         </div>
                         <div>
                             <label class="block text-sm font-medium text-gray-700 mb-1">End-Datum</label>
@@ -5120,6 +5133,7 @@
                 document.getElementById('event-status').value = event.status || 'planned';
                 document.getElementById('event-start-date').value = formatDateTimeLocal(event.start_date);
                 document.getElementById('event-datum-offen').checked = !!event.datum_offen;
+                document.getElementById('event-helfer-einladen').checked = !!event.helfer_einladen;
                 document.getElementById('event-end-date').value = event.end_date ? formatDateTimeLocal(event.end_date) : '';
                 document.getElementById('event-location').value = event.location || '';
                 document.getElementById('event-description').value = event.description || '';
@@ -5953,6 +5967,7 @@
                 status: document.getElementById('event-status').value,
                 start_date: document.getElementById('event-start-date').value,
                 datum_offen: document.getElementById('event-datum-offen').checked,
+                helfer_einladen: document.getElementById('event-helfer-einladen').checked,
                 end_date: document.getElementById('event-end-date').value || null,
                 location: document.getElementById('event-location').value || null,
                 description: document.getElementById('event-description').value || null,

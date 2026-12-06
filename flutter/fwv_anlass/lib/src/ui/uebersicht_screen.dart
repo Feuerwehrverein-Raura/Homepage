@@ -13,6 +13,7 @@ import '../modelle.dart';
 import '../zugang.dart';
 import 'anlass_bearbeiten_screen.dart';
 import 'anlass_screen.dart';
+import 'helfer_register_screen.dart';
 
 class VerwaltungsUebersichtScreen extends StatefulWidget {
   const VerwaltungsUebersichtScreen({
@@ -60,6 +61,11 @@ class _VerwaltungsUebersichtScreenState extends State<VerwaltungsUebersichtScree
   }
 
   Future<void> _neuLaden() async => _lader.currentState?.neuLaden();
+
+  /// Helfer-Register (Nichtmitglieder, die in Schichten geholfen haben).
+  Future<void> _helferRegister() => Navigator.of(context).push<void>(
+    MaterialPageRoute(builder: (_) => HelferRegisterScreen(verwaltung: widget.verwaltung)),
+  );
 
   void _vergangeneUmschalten(bool an) {
     setState(() => _vergangene = an);
@@ -133,7 +139,19 @@ class _VerwaltungsUebersichtScreenState extends State<VerwaltungsUebersichtScree
   Widget build(BuildContext context) {
     final z = _z;
     return Scaffold(
-      appBar: widget.eingebettet ? null : AppBar(title: Text(z.bezeichnung)),
+      appBar: widget.eingebettet
+          ? null
+          : AppBar(
+              title: Text(z.bezeichnung),
+              actions: [
+                IconButton(
+                  key: const Key('helfer-register'),
+                  onPressed: _helferRegister,
+                  icon: const Icon(Icons.handshake_outlined),
+                  tooltip: 'Helfer',
+                ),
+              ],
+            ),
       floatingActionButton: z.kannAnlegen
           ? FloatingActionButton.extended(
               key: const Key('anlass-neu'),
@@ -168,6 +186,17 @@ class _VerwaltungsUebersichtScreenState extends State<VerwaltungsUebersichtScree
               maxBreite: kartenBreite,
             ),
             children: [
+              // Eingebettet (Reiter "Vorstand") gibt es keine Titelleiste.
+              if (widget.eingebettet)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('helfer-register'),
+                    onPressed: _helferRegister,
+                    icon: const Icon(Icons.handshake_outlined),
+                    label: const Text('Helfer-Register'),
+                  ),
+                ),
               if (_vorschlaege.isNotEmpty) ...[
                 Abschnitt('Vorschläge (${_vorschlaege.length})'),
                 KartenSpalten(

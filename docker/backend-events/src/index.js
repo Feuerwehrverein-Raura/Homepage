@@ -25,6 +25,7 @@ const { schichtenPruefen } = require('./schicht-eintrag');
 const doppelteAnmeldung = require('./doppelte-anmeldung');
 const anmeldeschluss = require('./anmeldeschluss');
 const begleitpersonen = require('./begleitpersonen');
+const helfer = require('./helfer');
 const { pushZielDaten, mitZiel } = require('./push-ziel');
 const { listenLimit } = require('./liste-limit');
 const kasseAnlass = require('./kasse-anlass');
@@ -1584,7 +1585,9 @@ app.post('/events', authenticateAny, requireRole('vorstand', 'admin'), async (re
             // DEUTSCH: Termin steht noch nicht fest. start_date bleibt trotzdem
             // gesetzt — als grobe Einordnung fuer Sortierung und Kalender —,
             // wird aber nirgends als Datum angezeigt.
-            datum_offen
+            datum_offen,
+            // Helferanlass: Helfer seit dem letzten sind eingeladen (src/helfer.js).
+            helfer_einladen
         } = req.body;
 
         // Ohne Organisator organisiert der Vorstand (organisator-standard.js).
@@ -1662,8 +1665,8 @@ app.post('/events', authenticateAny, requireRole('vorstand', 'admin'), async (re
                 location, category, registration_required,
                 registration_deadline, max_participants, cost, status, image_url, tags,
                 organizer_name, organizer_email, event_email, event_password_hash, event_password_encrypted, event_access_expires,
-                meal_options, pdf_attachment, pdf_filename, organizer_id, datum_offen
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+                meal_options, pdf_attachment, pdf_filename, organizer_id, datum_offen, helfer_einladen
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
             RETURNING *
         `, [
             slug, title, subtitle, description, start_date, end_date,
@@ -1674,7 +1677,8 @@ app.post('/events', authenticateAny, requireRole('vorstand', 'admin'), async (re
             pdf_attachment || null, pdf_filename || null, organizer_id || null,
             // DEUTSCH: Termin steht noch nicht fest. start_date bleibt gesetzt (grobe
             // Einordnung fuer die Sortierung), wird aber nirgends angezeigt.
-            datum_offen === true
+            datum_offen === true,
+            helfer_einladen === true
         ]);
 
         const newEvent = result.rows[0];
@@ -1745,7 +1749,7 @@ app.put('/events/:id', authenticateAny, requireRole('vorstand', 'admin'), async 
             // gesetzt — als grobe Einordnung fuer die Sortierung —, wird aber
             // nirgends angezeigt. Vorher landeten solche Anlaesse alle auf dem
             // 31.12. und standen im Kalender als Silvester-Auflauf.
-            'datum_offen'
+            'datum_offen', 'helfer_einladen'
         ];
 
         const filteredUpdates = {};
@@ -2224,6 +2228,7 @@ app.post('/events/my-event/registrations/:id/approve', authenticateEventOrganize
         `, [id, req.eventOrganizer.organizer_name || 'Organisator']);
 
         const reg = result.rows[0];
+        helferNachfuehren(reg?.id);
 
         const event = await pool.query('SELECT title FROM events WHERE id = $1', [eventId]);
         notifyRegistrationChange({
@@ -2343,12 +2348,154 @@ app.get('/events/my-event/members', authenticateEventOrganizer, async (req, res)
     }
 });
 
+// Helfer-Register (src/helfer.js): bestaetigte Gast-Anmeldung mit Schicht
+// ins Register uebernehmen bzw. verknuepfen. Nie blockierend - ein Fehler
+// hier darf keine Anmeldung verhindern.
+function helferNachfuehren(regId) {
+    if (!regId) return;
+    pool.query('SELECT * FROM registrations WHERE id = $1', [regId])
+        .then(r => helfer.ausAnmeldung(pool, r.rows[0]))
+        .catch(e => console.error('Helfer-Register: nicht nachgefuehrt:', e.message));
+}
+
+// Wer darf das Helfer-Register sehen und pflegen? Vorstand, Organisator-
+// Login (externe) und Mitglieder, die einen Anlass organisieren (auch
+// mitorganisieren). { vorstand, organisator } oder null.
+async function helferRechte(req) {
+    if (req.organisatorLogin) return { vorstand: false, organisator: true };
+    if (istVorstandBenutzer(req.user)) return { vorstand: true, organisator: true };
+    const identity = await resolveOrganizerIdentity(req);
+    if (identity.emails.length === 0 && !identity.memberId) return null;
+    const r = await pool.query(
+        `SELECT 1 FROM events e
+         WHERE LOWER(e.organizer_email) = ANY($1::text[])
+            OR ($2::uuid IS NOT NULL AND e.organizer_id = $2::uuid)
+            OR e.id = ANY($3::uuid[])
+         LIMIT 1`, [identity.emails, identity.memberId, identity.mitAnlaesse || []]);
+    return r.rows.length ? { vorstand: false, organisator: true } : null;
+}
+
+async function helferZugang(req, res, next) {
+    try {
+        const rechte = await helferRechte(req);
+        if (!rechte) return res.status(403).json({ error: 'Nur für Vorstand und Organisatoren' });
+        req.helferRechte = rechte;
+        next();
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+}
+
+const helferWer = (req) => req.user?.email || req.user?.name || (req.organisatorLogin ? 'organisator-login' : null);
+
+// Liste mit Einsaetzen (bestaetigte Schichten) und letztem Einsatz.
+app.get('/helfer', organisatorUebersichtZugang, helferZugang, async (req, res) => {
+    try {
+        const r = await pool.query(`
+            SELECT h.*,
+                   COUNT(r.id) FILTER (WHERE r.status = 'approved' AND COALESCE(cardinality(r.shift_ids), 0) > 0)::int AS einsaetze,
+                   MAX(e.start_date) FILTER (WHERE r.status = 'approved' AND COALESCE(cardinality(r.shift_ids), 0) > 0) AS zuletzt
+            FROM helfer h
+            LEFT JOIN registrations r ON r.helfer_id = h.id
+            LEFT JOIN events e ON e.id = r.event_id
+            WHERE h.aktiv OR $1
+            GROUP BY h.id
+            ORDER BY LOWER(h.name)`, [req.query.alle === 'true']);
+        res.json(r.rows);
+    } catch (error) {
+        console.error('GET /helfer:', error.message);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+app.post('/helfer', organisatorUebersichtZugang, helferZugang, async (req, res) => {
+    try {
+        const { fehler, werte } = helfer.eingabe(req.body || {});
+        if (fehler) return res.status(400).json({ error: fehler });
+        const mitglied = await helfer.alsMitglied(pool, werte);
+        if (mitglied) {
+            return res.status(409).json({ code: 'ist_mitglied',
+                error: `${mitglied.vorname} ${mitglied.nachname} ist Mitglied und darum schon eingeladen.` });
+        }
+        const da = await helfer.finden(pool, werte);
+        if (da) return res.status(409).json({ code: 'schon_im_register', error: `${da.name} ist schon im Register.`, helfer: da });
+        const h = (await pool.query(
+            `INSERT INTO helfer (name, email, telefon, notiz, erstellt_von) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+            [werte.name, werte.email, werte.telefon, werte.notiz, helferWer(req)])).rows[0];
+        console.log(`Helfer-Register: ${helferWer(req)} legt ${h.name} an`);
+        res.status(201).json(h);
+    } catch (error) {
+        console.error('POST /helfer:', error.message);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+app.put('/helfer/:id', organisatorUebersichtZugang, helferZugang, async (req, res) => {
+    try {
+        const { fehler, werte } = helfer.eingabe(req.body || {}, { teilweise: true });
+        if (fehler) return res.status(400).json({ error: fehler });
+        if (typeof req.body?.aktiv === 'boolean') werte.aktiv = req.body.aktiv;
+        const felder = Object.keys(werte);
+        if (!felder.length) return res.status(400).json({ error: 'Nichts zu ändern' });
+        const r = await pool.query(
+            `UPDATE helfer SET ${felder.map((f, i) => `${f} = $${i + 2}`).join(', ')}, geaendert_am = NOW()
+             WHERE id::text = $1 RETURNING *`, [req.params.id, ...felder.map((f) => werte[f])]);
+        if (!r.rows.length) return res.status(404).json({ error: 'Helfer nicht gefunden' });
+        res.json(r.rows[0]);
+    } catch (error) {
+        console.error('PUT /helfer:', error.message);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Entfernen nur durch den Vorstand; Anmeldungen bleiben, nur ohne Verweis.
+app.delete('/helfer/:id', organisatorUebersichtZugang, helferZugang, async (req, res) => {
+    try {
+        if (!req.helferRechte.vorstand) return res.status(403).json({ error: 'Entfernen nur durch den Vorstand' });
+        const r = await pool.query('DELETE FROM helfer WHERE id::text = $1 RETURNING name', [req.params.id]);
+        if (!r.rows.length) return res.status(404).json({ error: 'Helfer nicht gefunden' });
+        console.log(`Helfer-Register: ${helferWer(req)} entfernt ${r.rows[0].name}`);
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Zu einem Helferanlass eingeladene Helfer (fuer den Versand der Einladung).
+app.get('/events/:id/helfer-eingeladen', authenticateAny, requireRole('vorstand', 'admin'), async (req, res) => {
+    try {
+        const ev = (await pool.query('SELECT id, helfer_einladen FROM events WHERE id::text = $1', [req.params.id])).rows[0];
+        if (!ev) return res.status(404).json({ error: 'Anlass nicht gefunden' });
+        res.json({ helferanlass: ev.helfer_einladen === true, helfer: await helfer.eingeladene(pool, ev.id) });
+    } catch (error) {
+        console.error('GET helfer-eingeladen:', error.message);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// "Person hinzufuegen" mit helfer_id: Name und Kontakt aus dem Register.
+// { helfer } | { fehler: { status, body } } | {} (ohne helfer_id).
+async function helferFuerEintrag(body) {
+    if (!body || !body.helfer_id) return {};
+    const h = (await pool.query('SELECT * FROM helfer WHERE id::text = $1', [String(body.helfer_id)])).rows[0];
+    if (!h) return { fehler: { status: 404, body: { error: 'Helfer nicht gefunden' } } };
+    return { helfer: h };
+}
+
 // DEUTSCH: Teilnehmer manuell hinzufuegen (Event-Organisator). Optional
 // shift_ids: die Person gleich in Schichten eintragen (src/schicht-eintrag.js).
 app.post('/events/my-event/registrations', authenticateEventOrganizer, async (req, res) => {
     try {
         const eventId = req.eventOrganizer.event_id;
-        const { member_id, guest_name, guest_email, guest_phone, participants, notes } = req.body;
+        let { member_id, guest_name, guest_email, guest_phone, participants, notes } = req.body;
+        const ausRegister = await helferFuerEintrag(req.body);
+        if (ausRegister.fehler) return res.status(ausRegister.fehler.status).json(ausRegister.fehler.body);
+        if (ausRegister.helfer) {
+            member_id = null;
+            guest_name = ausRegister.helfer.name;
+            guest_email = ausRegister.helfer.email || '';
+            guest_phone = ausRegister.helfer.telefon || guest_phone;
+        }
 
         if (!member_id && !guest_name) {
             return res.status(400).json({ error: 'Mitglied oder Gastname erforderlich' });
@@ -2402,6 +2549,12 @@ app.post('/events/my-event/registrations', authenticateEventOrganizer, async (re
         }
 
         const reg = eintrag.reg;
+        if (ausRegister.helfer) {
+            await pool.query('UPDATE registrations SET helfer_id = $2 WHERE id = $1', [reg.id, ausRegister.helfer.id]);
+            reg.helfer_id = ausRegister.helfer.id;
+        } else {
+            helferNachfuehren(reg.id);
+        }
         res.json({ success: true, registration: reg, warnung: schichten.warnung ?? null });
 
         // Wie beim Eintrag in der App: Person und Organisatoren informieren.
@@ -2714,6 +2867,7 @@ app.post('/registrations', authenticateAny, async (req, res) => {
         }
 
         const reg = eintrag.reg;
+        if (reg.status === 'approved') helferNachfuehren(reg.id);
 
         // Push an den Vorstand nur, wenn die Anmeldung noch bestaetigt werden
         // muss - traegt der Vorstand selbst ein, weiss er es schon.
@@ -4118,7 +4272,15 @@ app.post('/events/:id/registrations-as-organizer', authenticateAny, async (req, 
             return res.status(403).json({ error: 'Kein Zugriff auf dieses Event' });
         }
 
-        const { member_id, guest_name, guest_email, guest_phone, participants, notes } = req.body || {};
+        let { member_id, guest_name, guest_email, guest_phone, participants, notes } = req.body || {};
+        const ausRegister = await helferFuerEintrag(req.body);
+        if (ausRegister.fehler) return res.status(ausRegister.fehler.status).json(ausRegister.fehler.body);
+        if (ausRegister.helfer) {
+            member_id = null;
+            guest_name = ausRegister.helfer.name;
+            guest_email = ausRegister.helfer.email || null;
+            guest_phone = ausRegister.helfer.telefon || guest_phone;
+        }
         if (!member_id && !guest_name) {
             return res.status(400).json({ error: 'Mitglied oder Gastname erforderlich' });
         }
@@ -4166,6 +4328,12 @@ app.post('/events/:id/registrations-as-organizer', authenticateAny, async (req, 
                 code: 'bereits_angemeldet',
                 registration: eintrag.bestehend
             });
+        }
+        if (ausRegister.helfer) {
+            await pool.query('UPDATE registrations SET helfer_id = $2 WHERE id = $1', [eintrag.reg.id, ausRegister.helfer.id]);
+            eintrag.reg.helfer_id = ausRegister.helfer.id;
+        } else {
+            helferNachfuehren(eintrag.reg.id);
         }
         res.json({ success: true, registration: eintrag.reg, warnung: schichten.warnung ?? null });
 
@@ -4343,6 +4511,7 @@ async function organizerActOnRegistration(req, res, newStatus) {
         if (result.rows.length === 0) return res.status(404).json({ error: 'Anmeldung nicht gefunden' });
 
         const reg = result.rows[0];
+        if (newStatus === 'approved') helferNachfuehren(reg.id);
         notifyRegistrationChange({
             benachrichtigen: sollBenachrichtigen(req),
             eventId, eventTitle: event.rows[0].title,
@@ -4426,6 +4595,7 @@ app.post('/registrations/:id/approve', authenticateAny, requireRole('vorstand', 
         if (result.rows.length === 0) {
             return res.status(404).json({ error: 'Registration not found' });
         }
+        helferNachfuehren(result.rows[0].id);
 
         const reg = result.rows[0];
 
@@ -4722,6 +4892,7 @@ app.get('/registrations/alternative-response/:token', async (req, res) => {
                     notes = notes::jsonb - 'alternative_suggestion'
                 WHERE id = $1
             `, [reg.id, suggestion.suggested_shift_id]);
+            helferNachfuehren(reg.id);
 
             logInfo('Alternative accepted', {
                 registrationId: reg.id,
@@ -6960,6 +7131,11 @@ app.listen(PORT, () => {
     ensureMitorganisatorenSchema()
         .then(() => console.log('Mitorganisatoren-Schema bereit'))
         .catch(e => console.error('ensureMitorganisatorenSchema failed:', e.message));
+    helfer.helferSchema(pool)
+        .then(() => console.log('Helfer-Register bereit'))
+        .catch(e => console.error('helferSchema failed:', e.message));
+    // Helfer 2 Jahre nach dem letzten Einsatz loeschen (src/helfer.js).
+    if (process.env.NODE_ENV !== 'test') helfer.loeschenStarten(pool);
     ensureRegistrationConfirmationsSchema()
         .then(() => console.log('Registrierungs-Bestätigungs-Schema bereit'))
         .catch(e => console.error('ensureRegistrationConfirmationsSchema failed:', e.message));

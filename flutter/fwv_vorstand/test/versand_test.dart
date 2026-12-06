@@ -106,6 +106,15 @@ class Dispatch {
   /// member_id, deren Brief beim Senden scheitert.
   final briefFehler = <String>{};
 
+  /// Helfer-Register (`GET helfer`) und die zum Anlass `e1` eingeladenen
+  /// (`GET events/e1/helfer-eingeladen`); `helferanlass` false = kein Helferanlass.
+  var helferanlass = true;
+  final helferRegister = <Map<String, Object?>>[
+    {'id': 'h1', 'name': 'Heidi Helfer', 'email': 'heidi@example.ch', 'telefon': '079 111 11 11'},
+    {'id': 'h2', 'name': 'Hans Hilfe', 'email': 'hans@example.ch', 'telefon': null},
+    {'id': 'h3', 'name': 'Ueli Ohnemail', 'email': null, 'telefon': '079 222 22 22'},
+  ];
+
   /// dispatch_templates.
   final vorlagen = <Map<String, dynamic>>[
     {
@@ -187,6 +196,28 @@ class Dispatch {
           'success': ids.length,
           'failed': 0,
           'skipped': 0,
+        };
+      case 'GET /helfer':
+        return helferRegister;
+      case 'GET /events/e1/helfer-eingeladen':
+        return {'helferanlass': helferanlass, 'helfer': helferRegister};
+      case 'POST /email/helfer':
+        final ids = (body['helfer_ids'] as List).cast<String>();
+        final mit = [
+          for (final h in helferRegister)
+            if (ids.contains(h['id']) && h['email'] != null) h,
+        ];
+        return {
+          'results': [
+            for (final h in mit) {'helfer_id': h['id'], 'success': true},
+          ],
+          'total': mit.length,
+          'success': mit.length,
+          'failed': 0,
+          'ohne_email': [
+            for (final h in helferRegister)
+              if (ids.contains(h['id']) && h['email'] == null) h['name'],
+          ],
         };
       case 'POST /dispatch/email-vorschau':
         return {
@@ -431,6 +462,80 @@ void main() {
       });
     });
 
+    test('Helfer: eigene E-Mail an email/helfer, Einladung mit Layout und Anlass', () async {
+      final v = d.backend.dienste.versand;
+      final auswahl = (await v.helferEingeladen('e1'))!;
+      expect(auswahl.einladung, isTrue);
+      expect(auswahl.helfer.map((h) => h.name), ['Heidi Helfer', 'Hans Hilfe', 'Ueli Ohnemail']);
+      expect(auswahl.ohneEmail.map((h) => h.id), ['h3']);
+      final plan = versandPlanen(mitglieder().take(1).toList(), Versandart.auto);
+      final fortschritt = <(int, int)>[];
+      final ergebnis = await v.senden(
+        plan,
+        betreff: 'Helferhock',
+        text: 'Kommt vorbei',
+        staging: false,
+        anlassId: 'e1',
+        helfer: auswahl.helfer,
+        fortschritt: (f, g) => fortschritt.add((f, g)),
+      );
+      final b = d.posts('/email/helfer').single;
+      expect(b['helfer_ids'], ['h1', 'h2', 'h3']);
+      expect(b['subject'], 'Helferhock');
+      expect(b['body'], 'Kommt vorbei');
+      expect(b['layout'], 'einladung');
+      expect(b['event_id'], 'e1');
+      expect(b['text_vollstaendig'], true);
+      expect(ergebnis.emails, 1);
+      expect(ergebnis.helferEmails, 2);
+      expect(ergebnis.helferOhneEmail, ['Ueli Ohnemail']);
+      expect(fortschritt.last, (4, 4));
+    });
+
+    test('Helfer ohne Anlass: Layout standard, kein Helferanlass: keine Auswahl', () async {
+      final v = d.backend.dienste.versand;
+      final alle = (await v.helferAlle())!;
+      expect(alle.einladung, isFalse);
+      final plan = versandPlanen(const [], Versandart.auto);
+      await v.senden(
+        plan,
+        betreff: 'a',
+        text: 'b',
+        staging: false,
+        anhaenge: [
+          Anhang('Plakat.JPG', Uint8List.fromList([0xff, 0xd8, 0xff])),
+        ],
+        helfer: alle.helfer.take(2).toList(),
+      );
+      final b = d.posts('/email/helfer').single;
+      expect(b['layout'], 'standard');
+      expect(b.containsKey('event_id'), isFalse);
+      expect(b.containsKey('text_vollstaendig'), isFalse);
+      expect((b['attachments'] as List).single, containsPair('filename', 'Plakat.JPG'));
+      expect(d.posts('/email/bulk'), isEmpty);
+
+      d.helferanlass = false;
+      expect(await v.helferEingeladen('e1'), isNull);
+      // Server sagt 404/403: still keine Helfer.
+      expect(await v.helferEingeladen('unbekannt'), isNull);
+    });
+
+    test('Rueckfrage nennt Helfer und wer angerufen werden muss', () {
+      final plan = versandPlanen(mitglieder().take(1).toList(), Versandart.email);
+      final text = versandRueckfrage(
+        plan,
+        betreff: 'x',
+        staging: false,
+        helfer: const [
+          HelferEmpfaenger(id: 'h1', name: 'A', email: 'a@example.ch'),
+          HelferEmpfaenger(id: 'h2', name: 'B', email: 'b@example.ch'),
+          HelferEmpfaenger(id: 'h3', name: 'C'),
+        ],
+      );
+      expect(text, contains('• 2 E-Mails an Helfer'));
+      expect(text, contains('• 1 Helfer ohne E-Mail – telefonisch einladen'));
+    });
+
     test('Eigene Anhaenge: E-Mail bekommt alle, der Brief nur die PDFs', () async {
       final plan = versandPlanen(mitglieder(), Versandart.auto);
       final pdf = Anhang('Programm.pdf', Uint8List.fromList(utf8.encode('%PDF-1.4')));
@@ -628,6 +733,104 @@ void main() {
       expect(find.text('3 E-Mails gesendet'), findsOneWidget);
       // Formular leer - kein zweites Senden.
       expect(tester.widget<FilledButton>(senden).onPressed, isNull);
+    });
+
+    testWidgets('Einladung zum Helferanlass: Schalter «Helfer einladen (3)», Senden an Helfer', (
+      tester,
+    ) async {
+      await zeigen(
+        tester,
+        VerfassenAnsicht(
+          dienste: d.backend.dienste,
+          entwurf: (betreff: 'Helferhock', text: 'Kommt', anlassId: 'e1', anhang: null),
+        ),
+      );
+      await tippen(
+        tester,
+        find.descendant(of: find.byKey(const Key('versand-art')), matching: find.text('E-Mail')),
+      );
+      final schalter = find.byKey(const Key('versand-helfer'));
+      expect(find.text('Helfer einladen (3)'), findsOneWidget);
+      expect(find.textContaining('Heidi Helfer, Hans Hilfe, Ueli Ohnemail'), findsOneWidget);
+      expect(tester.widget<SwitchListTile>(schalter).value, isTrue, reason: 'Standard: an');
+      expect(zahlen(tester), contains('2 Helfer per E-Mail'));
+      expect(find.byKey(const Key('versand-helfer-ohne-email')), findsOneWidget);
+      expect(find.textContaining('Ueli Ohnemail (079 222 22 22)'), findsOneWidget);
+
+      await tippen(tester, find.byKey(const Key('versand-senden')));
+      expect(find.textContaining('• 2 E-Mails an Helfer'), findsOneWidget);
+      expect(find.textContaining('• 1 Helfer ohne E-Mail'), findsOneWidget);
+      await tippen(tester, imDialog('Senden'));
+      expect(d.posts('/email/helfer').single['helfer_ids'], ['h1', 'h2', 'h3']);
+      expect(d.posts('/email/helfer').single['event_id'], 'e1');
+      expect(find.text('2 E-Mails an Helfer gesendet'), findsOneWidget);
+      expect(
+        find.textContaining('Ohne E-Mail, bitte telefonisch einladen: Ueli Ohnemail'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Helfer abschalten: nur Mitglieder; kein Helferanlass: kein Schalter', (
+      tester,
+    ) async {
+      await zeigen(
+        tester,
+        VerfassenAnsicht(
+          dienste: d.backend.dienste,
+          entwurf: (betreff: 'Helferhock', text: 'Kommt', anlassId: 'e1', anhang: null),
+        ),
+      );
+      await tippen(
+        tester,
+        find.descendant(of: find.byKey(const Key('versand-art')), matching: find.text('E-Mail')),
+      );
+      await tippen(tester, find.byKey(const Key('versand-helfer')));
+      expect(zahlen(tester), isNot(contains('Helfer per E-Mail')));
+      await tippen(tester, find.byKey(const Key('versand-senden')));
+      await tippen(tester, imDialog('Senden'));
+      expect(d.posts('/email/helfer'), isEmpty);
+      expect(d.posts('/email/bulk'), isNotEmpty);
+
+      d.helferanlass = false;
+      await tester.pumpWidget(const SizedBox()); // frische Ansicht
+      await zeigen(
+        tester,
+        VerfassenAnsicht(
+          dienste: d.backend.dienste,
+          entwurf: (betreff: 'GV', text: 'Kommt', anlassId: 'e1', anhang: null),
+        ),
+      );
+      expect(find.byKey(const Key('versand-helfer')), findsNothing);
+    });
+
+    testWidgets('Ohne Anlass: «Auch alle Helfer anfragen» aus; an: Anfrage mit Layout standard', (
+      tester,
+    ) async {
+      await oeffnen(tester);
+      expect(find.text('Auch alle Helfer anfragen (3)'), findsOneWidget);
+      final schalter = find.byKey(const Key('versand-helfer'));
+      expect(tester.widget<SwitchListTile>(schalter).value, isFalse, reason: 'Standard: aus');
+      await tippen(
+        tester,
+        find.descendant(of: find.byKey(const Key('versand-art')), matching: find.text('E-Mail')),
+      );
+      await tester.enterText(find.byKey(const Key('versand-betreff')), 'Helfer gesucht');
+      await tester.enterText(find.byKey(const Key('versand-text')), 'Wer kann am Samstag?');
+      await tester.pumpAndSettle();
+      await tippen(tester, schalter);
+      expect(zahlen(tester), contains('2 Helfer per E-Mail'));
+      await tippen(tester, find.byKey(const Key('versand-senden')));
+      await tippen(tester, imDialog('Senden'));
+      final b = d.posts('/email/helfer').single;
+      expect(b['layout'], 'standard');
+      expect(b.containsKey('event_id'), isFalse);
+      expect(b['helfer_ids'], ['h1', 'h2', 'h3']);
+      // Mitglieder zuerst, dann Helfer.
+      final reihenfolge = [
+        for (final a in d.backend.anfragen)
+          if (a.method == 'POST' && a.url.path.startsWith('/email/')) a.url.path,
+      ];
+      expect(reihenfolge, ['/email/bulk', '/email/helfer']);
     });
 
     testWidgets('Entwurf speichern, aktualisieren, laden; nach dem Senden geloescht', (

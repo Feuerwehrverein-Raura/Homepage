@@ -108,6 +108,53 @@ List<VorstandMitglied> empfaengerWaehlen(List<VorstandMitglied> alle, Empfaenger
   };
 }
 
+/// Helfer aus dem Helfer-Register als Empfaenger (nur E-Mail). Kommt aus
+/// `GET events/:id/helfer-eingeladen` bzw. `GET helfer`.
+class HelferEmpfaenger {
+  const HelferEmpfaenger({required this.id, required this.name, this.email, this.telefon});
+
+  factory HelferEmpfaenger.ausJson(Map<String, dynamic> j) => HelferEmpfaenger(
+    id: '${j['id'] ?? ''}',
+    name: '${j['name'] ?? ''}'.trim(),
+    email: j['email'] is String && (j['email'] as String).trim().isNotEmpty
+        ? (j['email'] as String).trim()
+        : null,
+    telefon: j['telefon'] is String && (j['telefon'] as String).trim().isNotEmpty
+        ? (j['telefon'] as String).trim()
+        : null,
+  );
+
+  final String id;
+  final String name;
+  final String? email;
+  final String? telefon;
+
+  bool get mitEmail => email != null;
+}
+
+/// Wer als Helfer zur Nachricht dazu kommen kann.
+class HelferAuswahl {
+  const HelferAuswahl({required this.helfer, required this.einladung});
+
+  /// Die Helfer (bei einer Einladung: die zum Helferanlass eingeladenen).
+  final List<HelferEmpfaenger> helfer;
+
+  /// Einladung zu einem Helferanlass (Schalter «Helfer einladen»); sonst
+  /// «Auch alle Helfer anfragen».
+  final bool einladung;
+
+  List<HelferEmpfaenger> get mitEmail => [
+    for (final h in helfer)
+      if (h.mitEmail) h,
+  ];
+
+  /// Muessen telefonisch eingeladen werden.
+  List<HelferEmpfaenger> get ohneEmail => [
+    for (final h in helfer)
+      if (!h.mitEmail) h,
+  ];
+}
+
 /// Aufteilung nach Kanal - die Zahlen der Rueckfrage.
 class Versandplan {
   const Versandplan({
@@ -172,6 +219,7 @@ String versandRueckfrage(
   required String betreff,
   required bool staging,
   List<String> anhaenge = const [],
+  List<HelferEmpfaenger> helfer = const [],
 }) {
   final zeilen = <String>['«${betreff.trim().isEmpty ? '(ohne Betreff)' : betreff.trim()}»', ''];
   if (anhaenge.isNotEmpty) zeilen.addAll(['Anhänge: ${anhaenge.join(', ')}', '']);
@@ -181,6 +229,11 @@ String versandRueckfrage(
       '• ${anzahl(p.post.length, 'Brief', 'Briefe')} per Post – '
       '${staging ? 'Staging (Test, kostet nichts, kommt nicht an)' : 'ca. ${franken(p.kosten)}'}',
     );
+  }
+  final helferMail = helfer.where((h) => h.mitEmail).length;
+  if (helferMail > 0) zeilen.add('• ${anzahl(helferMail, 'E-Mail', 'E-Mails')} an Helfer');
+  if (helfer.length > helferMail) {
+    zeilen.add('• ${helfer.length - helferMail} Helfer ohne E-Mail – telefonisch einladen');
   }
   if (p.beides > 0) {
     zeilen.add('  (${anzahl(p.beides, 'Mitglied wünscht', 'Mitglieder wünschen')} beides)');
