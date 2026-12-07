@@ -213,6 +213,14 @@ test('Echter Server: Anmeldung mit Begleitung', { skip: !DB && 'TEST_DATABASE_UR
         assert.ok(!mails.some((m) => m.to === 'still@example.ch'), 'benachrichtigen false: keine Mail');
     });
 
+    await t.test('Mitglied darf die Nachricht nicht unterdruecken (POST /registrations)', async () => {
+        const vorher = mails.filter((m) => m.to === 'helen@example.ch').length;
+        const a = await senden('/registrations', { event_id: E(2), member_id: HELEN, benachrichtigen: false }, reiner);
+        assert.ok([200, 201].includes(a.status), JSON.stringify(a.json));
+        await new Promise((r) => setTimeout(r, 500));
+        assert.ok(mails.filter((m) => m.to === 'helen@example.ch').length > vorher, 'Helen erfaehrt es trotzdem');
+    });
+
     await t.test('Organisator: mehrere Personen in einem Eintrag abgelehnt', async () => {
         const org = jwt.sign({ type: 'event-organizer', event_id: E(2) }, SECRET);
         const a = await senden('/events/my-event/registrations', { guest_name: 'X Y', participants: 2 }, org);

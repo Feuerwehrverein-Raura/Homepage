@@ -2892,7 +2892,9 @@ app.post('/registrations', authenticateAny, async (req, res) => {
             const eventTitle = event.rows[0]?.title || 'Unbekanntes Event';
 
             notifyRegistrationChange({
-                benachrichtigen: sollBenachrichtigen(req),
+                // Nur Vorstand/Admin duerfen die Nachricht weglassen - sonst koennte
+                // ein Mitglied andere still eintragen (Sicherheitspruefung PR #132).
+                benachrichtigen: isPrivileged ? sollBenachrichtigen(req) : true,
                 eventId: event_id, eventTitle,
                 memberId: reg.member_id, guestName: reg.guest_name, guestEmail: reg.guest_email,
                 action: 'added', shiftIds: reg.shift_ids
