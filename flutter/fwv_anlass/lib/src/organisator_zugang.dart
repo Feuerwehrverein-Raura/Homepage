@@ -131,6 +131,8 @@ class OrganisatorZugang extends AnlassVerwaltungZugang {
     await api.post(
       'events/${_e(anlassId)}/notify-registrants-as-organizer',
       daten: {'subject': betreff.trim(), 'message': nachricht.trim()},
+      // Der Server antwortet spaetestens nach 20 s (laeuft: true).
+      zeitlimit: const Duration(seconds: 60),
     ),
   );
 

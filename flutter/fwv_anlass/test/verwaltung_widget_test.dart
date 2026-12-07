@@ -157,11 +157,14 @@ class _FalscherZugang extends AnlassVerwaltungZugang {
     String a, {
     required String betreff,
     required String nachricht,
-  }) => _merken('mitteilen', [
-    a,
-    betreff,
-    nachricht,
-  ], const MitteilungErgebnis(perEmail: 3, perPush: 2, nichtErreicht: ['Ohne Adresse']));
+  }) => _merken('mitteilen', [a, betreff, nachricht], mitteilungErgebnis);
+
+  /// Antwort von "Informieren" (laeuft: true = Server verschickt noch).
+  MitteilungErgebnis mitteilungErgebnis = const MitteilungErgebnis(
+    perEmail: 3,
+    perPush: 2,
+    nichtErreicht: ['Ohne Adresse'],
+  );
   @override
   Future<String> arbeitsplanSenden(String a) =>
       _merken('arbeitsplanSenden', [a], 'Arbeitsplan an 3 Empfänger versendet');
@@ -1384,6 +1387,25 @@ void main() {
     expect((zugang.letzter('mitteilen') as List)[2], 'Treffpunkt neu');
     expect(find.text('Per E-Mail: 3'), findsOneWidget);
     expect(find.text('• Ohne Adresse'), findsOneWidget);
+  });
+
+  testWidgets('Informieren: Vorlage mit Anrede und Gruss, Hinweis; laeuft noch', (tester) async {
+    zugang.mitteilungErgebnis = const MitteilungErgebnis(
+      perEmail: 5,
+      laeuft: true,
+      hinweis: 'Wird noch verschickt. Du bekommst eine Mitteilung, sobald alles raus ist.',
+    );
+    await anlass(tester, _chilbi);
+    await tippen(tester, find.text('Informieren'));
+    final text = tester.widget<TextFormField>(find.byKey(const Key('mitteilung-text'))).controller!.text;
+    expect(text, startsWith('Hallo zusammen\n'));
+    expect(text, contains('Freundliche Grüsse'));
+    expect(find.textContaining('Anrede und Gruss kommen nicht automatisch dazu'), findsOneWidget);
+    await tippen(tester, find.byKey(const Key('mitteilung-senden')));
+    expect((zugang.letzter('mitteilen') as List)[2], text);
+    expect(find.text('Wird verschickt'), findsOneWidget);
+    expect(find.byKey(const Key('mitteilung-laeuft')), findsOneWidget);
+    expect(find.text('Per E-Mail: 5'), findsOneWidget);
   });
 
   testWidgets('PDF Teilnehmerliste ueber das Teilen-Menue', (tester) async {

@@ -199,11 +199,15 @@ class MitteilungErgebnis {
     this.perPush = 0,
     this.uebersprungen = 0,
     this.nichtErreicht = const [],
+    this.laeuft = false,
+    this.hinweis,
   });
 
   factory MitteilungErgebnis.ausJson(Object? json) {
     final m = json is Map ? json : const {};
     return MitteilungErgebnis(
+      laeuft: m['laeuft'] == true,
+      hinweis: jsonText(m['message']),
       perEmail: jsonZahl(m['emailed']) ?? 0,
       perPost: jsonZahl(m['posted']) ?? 0,
       perPush: jsonZahl(m['pushed']) ?? 0,
@@ -222,6 +226,11 @@ class MitteilungErgebnis {
 
   /// Wen die Nachricht nicht erreicht hat — muss der Organisator sehen.
   final List<String> nichtErreicht;
+
+  /// Versand laeuft noch im Hintergrund (Server antwortet nach 20 s mit dem
+  /// Stand); das Ergebnis kommt als Mitteilung.
+  final bool laeuft;
+  final String? hinweis;
 }
 
 /// Eine Notiz mit Anhaengen (ohne die Bytes).

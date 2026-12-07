@@ -22,3 +22,12 @@ test('laden: ohne IDs keine Abfrage', async () => {
     const pool = { query: async () => { throw new Error('darf nicht fragen'); } };
     assert.deepEqual(await V.laden(pool, []), []);
 });
+
+test('Brief ohne Vorstands-Gruss, wenn der Text schon einen hat (Informieren)', () => {
+    const m = { vorname: 'Cornelia', nachname: 'Lengweiler', strasse: 'Auf der Wacht 14', plz: '4303', ort: 'Kaiseraugst' };
+    const mit = L.briefHtml({ betreff: 'Info', text: 'Hallo zusammen', mitglied: m, absender: 'X' });
+    const ohne = L.briefHtml({ betreff: 'Info', text: 'Hallo zusammen', mitglied: m, absender: 'X', schluss: false });
+    assert.match(mit, /Der Vorstand/);
+    assert.doesNotMatch(ohne, /Der Vorstand/);
+    assert.match(ohne, /Hallo zusammen/);
+});
