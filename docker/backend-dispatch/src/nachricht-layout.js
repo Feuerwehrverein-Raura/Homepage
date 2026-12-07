@@ -131,7 +131,8 @@ const SCHLUSS = `Mit freundlichen Grüssen<br><br>
  * 60mm mit engeren Zeilen (5 Zeilen mit "Deutschland" in 25.5mm) und das
  * Logo 30mm breit (endet bei 37.6mm).
  */
-function briefHtml({ betreff, text, mitglied, absender, datum = new Date(), inhaltHtml = null, textHtml = null }) {
+// schluss: false -> ohne den Vorstands-Gruss (der Text hat schon einen).
+function briefHtml({ betreff, text, mitglied, absender, datum = new Date(), inhaltHtml = null, textHtml = null, schluss = true }) {
     // inhaltHtml: fertiger Inhalt mit eigenem Titel und Gruss (Einladung,
     // einladung-layout.js) - dann ohne Betreffzeile und ohne SCHLUSS.
     const titel = inhaltHtml ? '' : platzhalterErsetzen(betreff, mitglied);
@@ -169,7 +170,7 @@ function briefHtml({ betreff, text, mitglied, absender, datum = new Date(), inha
     <div style="position:absolute;top:77mm;right:25mm;text-align:right;">Kaiseraugst, ${schweizerDatum(datum)}</div>
 </div>
 <div class="letter-body" style="padding:0 25mm 5mm 25mm;">${kopf}<div>${inhaltHtml || inhalt}</div>
-    ${inhaltHtml ? '' : `<div class="letter-closing" style="margin-top:10mm;">
+    ${inhaltHtml || !schluss ? '' : `<div class="letter-closing" style="margin-top:10mm;">
         ${SCHLUSS}
     </div>`}
 </div>

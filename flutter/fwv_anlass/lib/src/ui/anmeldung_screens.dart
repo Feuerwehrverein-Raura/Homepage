@@ -741,7 +741,11 @@ class MitteilenScreen extends StatefulWidget {
 class _MitteilenScreenState extends State<MitteilenScreen> {
   final _form = GlobalKey<FormState>();
   late final _betreff = TextEditingController(text: 'Änderung: ${widget.anlass.titel}');
-  final _nachricht = TextEditingController();
+
+  /// Vorlage: Anrede und Gruss schreibt man selbst - es kommt nichts dazu.
+  late final _nachricht = TextEditingController(
+    text: 'Hallo zusammen\n\n\n\nFreundliche Grüsse\n${widget.anlass.organisator ?? ''}'.trimRight(),
+  );
   MitteilungErgebnis? _ergebnis;
   bool _laeuft = false;
 
@@ -783,7 +787,9 @@ class _MitteilenScreenState extends State<MitteilenScreen> {
             if (e == null) ...[
               Text(
                 'Geht an alle offenen und bestätigten Anmeldungen: per E-Mail, an Mitglieder mit '
-                'Briefzustellung per Post, dazu eine Mitteilung in der App.',
+                'Briefzustellung per Post, dazu eine Mitteilung in der App.\n'
+                'Die Nachricht geht genau so raus, wie sie hier steht – Anrede und Gruss '
+                'kommen nicht automatisch dazu.',
                 style: t.textTheme.bodyMedium,
               ),
               const SizedBox(height: 16),
@@ -802,7 +808,17 @@ class _MitteilenScreenState extends State<MitteilenScreen> {
                 validator: (v) => _pflicht(v, 'Bitte eine Nachricht schreiben.'),
               ),
             ] else ...[
-              Text('Gesendet', style: t.textTheme.titleLarge),
+              Text(e.laeuft ? 'Wird verschickt' : 'Gesendet', style: t.textTheme.titleLarge),
+              if (e.laeuft) ...[
+                const SizedBox(height: 4),
+                Text(
+                  e.hinweis ?? 'Du bekommst eine Mitteilung, sobald alles raus ist.',
+                  key: const Key('mitteilung-laeuft'),
+                  style: t.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 4),
+                Text('Bisher:', style: t.textTheme.titleSmall),
+              ],
               const SizedBox(height: 8),
               ListTile(
                 leading: const Icon(Icons.mail_outline),

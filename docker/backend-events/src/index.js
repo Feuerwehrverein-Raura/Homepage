@@ -5774,7 +5774,8 @@ app.get('/reminders/arbeitsplan/preview', authenticateAny, requireRole('vorstand
 // E-Mail oder Brief (je nach Zustellpraeferenz). Von der Vorstand- und der
 // Organisator-Route gemeinsam genutzt. Wirft { status, error } bei
 // Validierungs-/Nicht-gefunden-Fehlern; res-Handling macht die jeweilige Route.
-async function notifyEventRegistrants(eventId, payload, authHeader) {
+// fortschritt: wird laufend nachgefuehrt (Antwort nach 20 s, mitteilungStarten).
+async function notifyEventRegistrants(eventId, payload, authHeader, fortschritt = {}) {
     const { subject, message } = payload || {};
     if (!message || !String(message).trim()) {
         throw { status: 400, error: 'Nachricht (message) ist erforderlich' };
@@ -5795,8 +5796,8 @@ async function notifyEventRegistrants(eventId, payload, authHeader) {
     `, [eventId]);
 
     const seen = new Set();
-    let emailed = 0, posted = 0, skipped = 0, pushed = 0;
-    const unreachable = [];
+    const z = Object.assign(fortschritt, { emailed: 0, posted: 0, skipped: 0, pushed: 0, unreachable: [] });
+    const unreachable = z.unreachable;
 
     for (const r of regs.rows) {
         const key = r.member_id || (r.guest_email || '').toLowerCase();
@@ -5807,44 +5808,118 @@ async function notifyEventRegistrants(eventId, payload, authHeader) {
         // Mitglieder ohne App / mit deaktiviertem 'event_update' bekommen keinen).
         if (r.member_id) {
             pushToMember(r.member_id, 'event_update', subj, String(message).trim(), { eventId }).catch(() => {});
-            pushed++;
+            z.pushed++;
         }
 
         const name = r.member_id ? `${r.vorname || ''} ${r.nachname || ''}`.trim() : (r.guest_name || '');
         const email = r.guest_email || r.member_email || null;
         const postOk = r.member_id && r.zustellung_post && r.strasse && r.plz && r.ort;
-        const body = `${name ? `Hallo ${name},` : 'Hallo,'}\n\n${String(message).trim()}\n\nBetrifft: ${event.title}\n\nFreundliche Grüsse\nFeuerwehrverein Raura`;
+        // Text genau so, wie geschrieben: Anrede und Gruss stehen schon drin
+        // (Vorlage in der App). Vorher kamen "Hallo Name," und ein Gruss
+        // dazu, im Brief noch "Guten Tag Name" und der Vorstands-Gruss -
+        // dreimal Anrede (Weihnachtshock 2026).
+        const body = String(message).trim();
 
         try {
             if (postOk) {
                 await axios.post(`${DISPATCH_API}/pingen/send-manual`, {
-                    member_id: r.member_id, event_id: eventId, subject: subj, body, staging: false
+                    member_id: r.member_id, event_id: eventId, subject: subj, body, staging: false,
+                    text_vollstaendig: true
                 }, fwd);
-                posted++;
+                z.posted++;
             } else if (email) {
                 await axios.post(`${DISPATCH_API}/email/send`, mitAnlassLogo(event, {
                     to: email, subject: subj, body, event_id: eventId
                 }), fwd);
-                emailed++;
+                z.emailed++;
             } else {
-                skipped++;
+                z.skipped++;
                 unreachable.push(name || key);
             }
         } catch (e) {
-            skipped++;
+            z.skipped++;
             unreachable.push(`${name || key} (Fehler)`);
             console.error('notify-registrants send failed:', name, e.message);
         }
     }
 
-    return { success: true, emailed, posted, skipped, pushed, unreachable };
+    return { success: true, emailed: z.emailed, posted: z.posted, skipped: z.skipped, pushed: z.pushed, unreachable };
+}
+
+// "Informieren" (Dezember 2026): Bei 17 Mails und 2 Briefen brauchte der
+// Versand 57 s, die App gab nach 30 s "Server nicht erreichbar" auf - der
+// Organisator schickte nochmals, alle bekamen die Info doppelt (Weihnachts-
+// hock 2026). Jetzt: hoechstens MITTEILUNG_WARTEN_MS warten, dann mit dem
+// Stand antworten (laeuft: true) und im Hintergrund fertig verschicken; am
+// Schluss erfaehrt der Absender das Ergebnis (Push, sonst Mail). Dieselbe
+// Nachricht an denselben Anlass geht innert 30 Minuten nur einmal raus.
+const MITTEILUNG_WARTEN_MS = Number(process.env.MITTEILUNG_WARTEN_MS || 20000);
+const MITTEILUNG_SPERRE_MS = 30 * 60 * 1000;
+const mitteilungen = new Map();
+
+function mitteilungSchluessel(eventId, payload) {
+    const t = `${eventId}\n${String(payload?.subject || '').trim()}\n${String(payload?.message || '').trim()}`;
+    return crypto.createHash('sha256').update(t).digest('hex');
+}
+
+function mitteilungText(e, betreff) {
+    const teile = [`${e.emailed} E-Mail${e.emailed === 1 ? '' : 's'}`];
+    if (e.posted) teile.push(`${e.posted} Brief${e.posted === 1 ? '' : 'e'}`);
+    teile.push(`${e.pushed} Mitteilung${e.pushed === 1 ? '' : 'en'} in der App`);
+    let text = `«${betreff}» ist verschickt: ${teile.join(', ')}.`;
+    if (e.unreachable.length) text += ` Nicht erreicht – bitte selbst informieren: ${e.unreachable.join(', ')}.`;
+    return text;
+}
+
+// Ergebnis an den Absender: Push (Mitglied), sonst Mail an die Login-Adresse.
+async function mitteilungAbsenderMelden(req, eventId, betreff, ergebnis) {
+    try {
+        const titel = (await pool.query('SELECT title FROM events WHERE id = $1', [eventId])).rows[0]?.title || 'Anlass';
+        const text = mitteilungText(ergebnis, betreff);
+        const identity = await resolveOrganizerIdentity(req);
+        if (identity.memberId) {
+            await pushToMember(identity.memberId, 'event_update', `Info verschickt: ${titel}`, text, { eventId });
+        } else if (req.user?.email) {
+            await axios.post(`${DISPATCH_API}/email/send`, { to: req.user.email, subject: `Info verschickt: ${titel}`,
+                body: text, event_id: eventId }, { headers: { Authorization: req.headers['authorization'] || '' } });
+        }
+    } catch (e) {
+        console.error('Informieren: Absender nicht benachrichtigt:', e.message);
+    }
+}
+
+async function mitteilungStarten(req, res, eventId) {
+    for (const [k, v] of mitteilungen) if (Date.now() - v.zeit > MITTEILUNG_SPERRE_MS) mitteilungen.delete(k);
+    const schluessel = mitteilungSchluessel(eventId, req.body);
+    const alt = mitteilungen.get(schluessel);
+    if (alt) {
+        const min = Math.max(1, Math.round((Date.now() - alt.zeit) / 60000));
+        return res.status(409).json({
+            code: 'schon_verschickt', laeuft: !alt.fertig, ...alt.fortschritt, success: false,
+            error: `Diese Nachricht wurde vor ${min} Minute${min === 1 ? '' : 'n'} schon an diesen Anlass verschickt`
+                + (alt.fertig ? '.' : ' und geht gerade noch raus.') + ' Sie wird nicht nochmals verschickt.'
+        });
+    }
+    const eintrag = { zeit: Date.now(), fortschritt: {}, fertig: false };
+    mitteilungen.set(schluessel, eintrag);
+    const lauf = notifyEventRegistrants(eventId, req.body, req.headers['authorization'], eintrag.fortschritt)
+        .then((r) => { eintrag.fertig = true; return r; })
+        .catch((e) => { mitteilungen.delete(schluessel); throw e; });
+    const ergebnis = await Promise.race([lauf, new Promise((r) => setTimeout(r, MITTEILUNG_WARTEN_MS, null))]);
+    if (ergebnis) return res.json(ergebnis);
+    const f = eintrag.fortschritt;
+    res.json({ success: true, laeuft: true, emailed: f.emailed, posted: f.posted, skipped: f.skipped,
+        pushed: f.pushed, unreachable: [...f.unreachable],
+        message: 'Wird noch verschickt. Du bekommst eine Mitteilung, sobald alles raus ist.' });
+    const betreff = String(req.body?.subject || '').trim() || 'Info';
+    lauf.then((r) => mitteilungAbsenderMelden(req, eventId, betreff, r))
+        .catch((e) => console.error('Informieren im Hintergrund fehlgeschlagen:', e.message));
 }
 
 // Vorstand/Admin: Angemeldete ueber eine Aenderung informieren.
 app.post('/events/:id/notify-registrants', authenticateAny, requireRole('vorstand', 'admin'), async (req, res) => {
     try {
-        const result = await notifyEventRegistrants(req.params.id, req.body, req.headers['authorization']);
-        res.json(result);
+        await mitteilungStarten(req, res, req.params.id);
     } catch (error) {
         if (error && error.status) return res.status(error.status).json({ error: error.error });
         console.error('notify-registrants error:', error);
@@ -5857,8 +5932,7 @@ app.post('/events/:id/notify-registrants-as-organizer', authenticateAny, async (
     try {
         const event = await ensureOrganizerAccess(req, res, req.params.id);
         if (!event) return; // 403/404 wurde bereits gesendet
-        const result = await notifyEventRegistrants(req.params.id, req.body, req.headers['authorization']);
-        res.json(result);
+        await mitteilungStarten(req, res, req.params.id);
     } catch (error) {
         if (error && error.status) return res.status(error.status).json({ error: error.error });
         console.error('notify-registrants-as-organizer error:', error);

@@ -1530,6 +1530,9 @@ app.post('/pingen/send-bulk-pdf', authenticateAny, requireRole('vorstand', 'admi
 app.post('/pingen/send-manual', authenticateAny, requireRole('vorstand', 'admin'), async (req, res) => {
     try {
         const { member_id, event_id, subject, body, staging = false, use_cover_page = false } = req.body;
+        // text_vollstaendig: Anrede und Gruss stehen schon im Text (Informieren
+        // aus api-events) - dann kein "Guten Tag ..." und kein Vorstands-Gruss.
+        const vollstaendig = req.body.text_vollstaendig === true;
 
         // Mitglied-Adresse laden
         const memberResult = await pool.query(
@@ -1551,9 +1554,10 @@ app.post('/pingen/send-manual', authenticateAny, requireRole('vorstand', 'admin'
         // ueber den Versandkern; das PDF des Anlasses kommt hier nicht mit.
         const html = nachrichtLayout.briefHtml({
             betreff: subject,
-            text: `Guten Tag ${member.vorname || ''} ${member.nachname || ''}\n\n${body || ''}`,
+            text: vollstaendig ? (body || '') : `Guten Tag ${member.vorname || ''} ${member.nachname || ''}\n\n${body || ''}`,
             mitglied: member,
-            absender: await absenderLaden(pool)
+            absender: await absenderLaden(pool),
+            schluss: !vollstaendig
         });
         const brief = await briefVersenden({
             html, rand: nachrichtLayout.BRIEF_RAND, recipient: nachrichtLayout.empfaenger(member),
